@@ -304,6 +304,8 @@ export interface ScheduleItem {
   createdAt: string;
   /** idle | running | cancelling */
   runState: string;
+  /** 上次运行产物（memo: id|标题 / file: 路径|文件名） */
+  lastArtifacts?: string[];
 }
 
 export interface TaskStep {

@@ -28,6 +28,16 @@ export default function Memo() {
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
 
+  // 定时任务卡片「产物」chip 跳转：等数据加载后自动选中指定备忘
+  useEffect(() => {
+    const target = sessionStorage.getItem("fh-memo-highlight");
+    if (!target || items.length === 0) return;
+    sessionStorage.removeItem("fh-memo-highlight");
+    const hit = items.find((m) => m.id === target);
+    if (hit) select(hit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length]);
+
   useEffect(() => {
     api.memoList().then((list) => {
       setItems(list);

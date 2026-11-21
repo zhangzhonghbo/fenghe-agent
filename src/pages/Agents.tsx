@@ -158,6 +158,36 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                     {s.status === "enabled" && s.runState === "idle" && (s.kind === "daily" ? <>下次：每天 {s.dailyTime}</> : <>间隔 {s.intervalMins} 分钟</>)}
                   </div>
                   {s.lastResult && <div className="task-summary">{s.lastResult}</div>}
+                  {s.lastArtifacts && s.lastArtifacts.length > 0 && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                      {s.lastArtifacts.slice(0, 4).map((a, i) => {
+                        const [head, label] = a.split("|");
+                        const isMemo = head.startsWith("memo:");
+                        const id = head.slice(head.indexOf(":") + 1);
+                        return (
+                          <span
+                            key={i}
+                            className="quick-chip"
+                            style={{ fontSize: 11, height: 22, color: isMemo ? "var(--accent)" : "var(--ok)" }}
+                            title={isMemo ? "打开工作备忘" : "打开预览中心"}
+                            onClick={async () => {
+                              if (isMemo) {
+                                // 跳转备忘页
+                                window.location.hash = "#/memo";
+                                sessionStorage.setItem("fh-memo-highlight", id);
+                              } else {
+                                sessionStorage.setItem("fh-preview-target", label || id);
+                                window.location.hash = "#/preview";
+                              }
+                            }}
+                          >
+                            {isMemo ? "📝 " : "📄 "}
+                            {label || id}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 {s.runState === "running" || s.runState === "cancelling" ? (
                   <button

@@ -31,6 +31,9 @@ pub struct ScheduleItem {
     pub created_at: String,
     /// idle | running | cancelling（运行时状态，不持久化意义但简单起见持久化）
     pub run_state: String,
+    /// 上次运行的产物摘要（如 "备忘：xxx" / "文件：outputs/a.md"）
+    #[serde(default)]
+    pub last_artifacts: Vec<String>,
 }
 
 impl Default for ScheduleItem {
@@ -50,6 +53,7 @@ impl Default for ScheduleItem {
             last_result: String::new(),
             created_at: String::new(),
             run_state: "idle".into(),
+            last_artifacts: vec![],
         }
     }
 }
@@ -301,6 +305,17 @@ pub fn spawn_scheduler(app: AppHandle) {
 
 /// 执行一个到点的定时任务：走 web 引擎跑一轮 agent，结果写任务台
 async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
+    // 记录运行前快照（memo ids + outputs 文件），完成后对比得出本次产物
+    let memo_before: std::collections::HashSet<String> = {
+        let store = app.state::<crate::memo::MemoStore>();
+        let guard = store.0.lock().unwrap();
+        guard.iter().map(|m| m.id.clone()).collect()
+    };
+    let outputs_dir = crate::paths::workspace_root(None).join("outputs");
+    let files_before: std::collections::HashSet<String> = std::fs::read_dir(&outputs_dir)
+        .map(|rd| rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+
     // 注册取消标志 + 标记运行
     {
         let flags = app.state::<CancelFlags>();
@@ -341,9 +356,35 @@ async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
     } else {
         crate::agent::run_agent_turn(app.clone(), app.state::<crate::store::SettingsStore>(), app.state::<crate::agent::AgentRuntime>(), req).await
     };
+    // 产物差集：memo 新增 + outputs 新文件
+    let mut artifacts: Vec<String> = Vec::new();
+    {
+        let store = app.state::<crate::memo::MemoStore>();
+        let memos = store.0.lock().unwrap();
+        for m in memos.iter() {
+            if !memo_before.contains(&m.id) {
+                let title = if m.title.is_empty() { m.content.chars().take(24).collect() } else { m.title.clone() };
+                artifacts.push(format!("memo:{}|{}", m.id, title));
+            }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&outputs_dir) {
+        for e in rd.flatten() {
+            if e.path().is_file() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !files_before.contains(&name) {
+                    artifacts.push(format!("file:outputs/{}|{}", name, name));
+                }
+            }
+        }
+    }
+
     let state = app.state::<ScheduleStore>();
     let mut items = state.0.lock().unwrap();
     if let Some(s) = items.iter_mut().find(|s| s.id == item.id) {
+        if !artifacts.is_empty() {
+            s.last_artifacts = artifacts;
+        }
         s.last_result = match &result {
             Ok(r) if r.cancelled => "⏹ 已中止".to_string(),
             Ok(r) => {
@@ -354,18 +395,21 @@ async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
         };
         s.run_state = "idle".into();
     }
+    let (arts, digest) = {
+        let this = items.iter().find(|x| x.id == item.id);
+        (
+            this.map(|x| x.last_artifacts.clone()).unwrap_or_default(),
+            this.map(|x| x.last_result.clone()).unwrap_or_default(),
+        )
+    };
     let _ = save_to_disk(&items);
-    let _ = app.emit("schedule-ran", serde_json::json!({ "id": item.id, "name": item.name }));
+    drop(items);
+    let _ = app.emit("schedule-ran", serde_json::json!({ "id": item.id, "name": item.name, "artifacts": arts }));
     {
         let flags = app.state::<CancelFlags>();
         flags.0.lock().unwrap().remove(&item.id);
     }
     // 系统通知
-    let digest = items
-        .iter()
-        .find(|x| x.id == item.id)
-        .map(|x| x.last_result.clone())
-        .unwrap_or_default();
     if digest.starts_with('✅') {
         notify_system("定时任务完成", &format!("{}：{}", item.name, digest.chars().skip(2).take(60).collect::<String>()));
     } else if digest.starts_with('❌') {
