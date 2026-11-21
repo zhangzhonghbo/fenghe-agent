@@ -85,6 +85,7 @@ export const api = {
     call<{ activated: boolean; planId: string; expiry: string; trialDays: number; trialLeft: number; dailyLimit: number; turnsToday: number; turnsLeftToday: number }>("license_status"),
   licenseActivate: (key: string) => call<{ ok: boolean; planId: string; expiry: string }>("license_activate", { key }),
   licenseKeygen: (adminSecret: string, planIdx: number, expiry: string) => call<string>("license_keygen", { adminSecret, planIdx, expiry }),
+  promptOptimize: (prompt: string, kind: string) => call<string>("prompt_optimize", { prompt, kind }),
   authRegister: (phone: string, password: string) => call<{ ok: boolean; phone: string }>("auth_register", { phone, password }),
   authLogin: (phone: string, password: string) => call<{ ok: boolean; phone: string }>("auth_login", { phone, password }),
   authCurrent: () => call<{ phone: string; registeredAt: string }>("auth_current"),

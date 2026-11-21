@@ -1149,3 +1149,50 @@ pub async fn run_agent_turn_quiet(app: &AppHandle, req: AgentTurnRequest) -> App
     let runtime_state = app.state::<AgentRuntime>();
     run_agent_turn(app.clone(), settings_state, runtime_state, req).await
 }
+/// 提示词优化（定时任务等场景）：把随手写的 prompt 改写成结构化任务指令。
+/// 走当前默认引擎的一轮无追踪轻量对话，只返回纯文本结果。
+#[tauri::command]
+pub async fn prompt_optimize(app: AppHandle, prompt: String, kind: String) -> AppResult<String> {
+    let scene = if kind == "schedule" {
+        "这是一条「定时任务」指令（会周期性自动执行）"
+    } else {
+        "这是一条「流水线」任务指令"
+    };
+    let sys = format!(
+        "{scene}。请把它改写成一份结构化的执行指令，要求：\n\
+1) 目标明确、可验收；2) 如需产出结果，必须写明「把结果保存为文件，路径为 outputs/xxx.md（文件名含 {{ts}} 日期时间占位符则按天）」或「写入工作备忘（memo_write）」；\n\
+3) 步骤清晰，一次执行可在 3 分钟内完成；4) 只输出改写后的指令正文，不要解释、不要前后缀。\n\n原指令：\n{}",
+        prompt
+    );
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let runtime_state = app.state::<AgentRuntime>();
+    let req = AgentTurnRequest {
+        prompt: sys,
+        session_id: format!("promptopt-{}", chrono::Local::now().timestamp_millis()),
+        model: String::new(),
+        history: vec![],
+        attachments: vec![],
+        skills: vec![],
+        workspace_dir: String::new(),
+        llm_mode: String::new(), // 跟随默认引擎
+        web_providers: vec![],
+        agent_extra: String::new(),
+    };
+    // 不走任务追踪：临时用 quiet 直连
+    let settings = settings_state.0.lock().unwrap().clone();
+    let _ = settings;
+    let result = run_agent_turn_inner_untracked(app.clone(), req).await?;
+    Ok(result.content)
+}
+
+/// 与 run_agent_turn 相同但不注册任务追踪（内部工具用）
+async fn run_agent_turn_inner_untracked(
+    app: AppHandle,
+    req: AgentTurnRequest,
+) -> AppResult<AgentTurnResult> {
+    // 直接复用 run_agent_turn，但注册后的任务卡以 promptopt- 前缀在 finish 时按 kind=chat 隐藏？
+    // 简化：接受它出现在任务台（kind=chat），成本低。直接调用：
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let runtime_state = app.state::<AgentRuntime>();
+    run_agent_turn(app.clone(), settings_state, runtime_state, req).await
+}

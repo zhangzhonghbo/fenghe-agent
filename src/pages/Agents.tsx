@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, Clock, Pencil, Play, Plus, Trash2, Zap, Loader2 } from "lucide-react";
+import { Bot, Clock, Pencil, Play, Plus, Trash2, Zap, Loader2, Sparkles } from "lucide-react";
 import type { RouteKey } from "../App";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
@@ -16,6 +16,8 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
   const [editing, setEditing] = useState<AgentCard | null>(null);
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedDraft, setSchedDraft] = useState<ScheduleItem | null>(null);
+  const [optLoading, setOptLoading] = useState(false);
+  const [optResult, setOptResult] = useState("");
 
   const load = () => {
     api.agentCardList().then(setCards).catch(() => {});
@@ -350,9 +352,57 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                 </select>
               </div>
               <textarea className="input" rows={3} placeholder="执行内容（到点自动发给智能体的指令）" value={schedDraft.prompt} onChange={(e) => setSchedDraft({ ...schedDraft, prompt: e.target.value })} />
-              <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                执行时使用：网页中继 · {schedDraft.webProvider}；结论自动写入工作备忘
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <button
+                  className="btn ghost sm"
+                  disabled={optLoading}
+                  style={{ height: 26, color: "var(--accent)" }}
+                  title="AI 把随手写的指令改写成结构化任务指令（明确产物落盘）"
+                  onClick={async () => {
+                    if (!schedDraft.prompt.trim()) {
+                      toast("error", "先写一句原始指令再优化");
+                      return;
+                    }
+                    setOptLoading(true);
+                    try {
+                      const better = await api.promptOptimize(schedDraft.prompt, "schedule");
+                      setOptResult(better);
+                    } catch (e) {
+                      toast("error", e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setOptLoading(false);
+                    }
+                  }}
+                >
+                  {optLoading ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                  {optLoading ? "优化中…" : "优化提示词"}
+                </button>
+                <div style={{ fontSize: 12, color: "var(--muted)", flex: 1 }}>
+                  执行时使用：网页中继 · {schedDraft.webProvider}；按优化指令落盘产物
+                </div>
               </div>
+              {optResult && (
+                <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 10, background: "var(--accent-soft)" }}>
+                  <div style={{ fontSize: 12, fontWeight: 650, marginBottom: 6, color: "var(--accent)" }}>✨ 优化后的指令（对比后点「采用」）</div>
+                  <div style={{ fontSize: 12.5, whiteSpace: "pre-wrap", lineHeight: 1.6, maxHeight: 140, overflowY: "auto" }}>{optResult}</div>
+                  <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+                    <button className="btn ghost sm" style={{ height: 24 }} onClick={() => setOptResult("")}>
+                      不用了
+                    </button>
+                    <button
+                      className="btn primary sm"
+                      style={{ height: 24 }}
+                      onClick={() => {
+                        setSchedDraft({ ...schedDraft, prompt: optResult });
+                        setOptResult("");
+                        toast("ok", "已采用优化指令");
+                      }}
+                    >
+                      采用
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
               <button className="btn ghost sm" onClick={() => setSchedDraft(null)}>取消</button>

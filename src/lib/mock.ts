@@ -456,6 +456,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return (args ?? {}).item as T;
     case "pipeline_runs":
       return [] as T;
+    case "prompt_optimize":
+      return "（浏览器预览模式：优化功能需在桌面 App 内使用）" as T;
     case "license_status":
       return { activated: false, planId: "", expiry: "", trialDays: 30, trialLeft: 30, dailyLimit: 10, turnsToday: 0, turnsLeftToday: 10 } as T;
     case "license_activate":

@@ -320,6 +320,7 @@ pub fn run() {
             license::license_activate,
             license::license_status,
             license::license_keygen,
+            agent::prompt_optimize,
             preview::preview_tree,
             preview::preview_read_raw,
             preview::preview_list,
