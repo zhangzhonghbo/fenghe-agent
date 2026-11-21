@@ -493,6 +493,54 @@ pub fn get_relay_rate_limit(state: State<'_, RelayState>) -> AppResult<RelayRate
     Ok(state.status.lock().unwrap().rate_limit.clone())
 }
 
+
+/// 清洗网页 AI 回答中的界面残留：引用角标、工具调用 JSON 块等（UTF-8 安全）
+pub fn clean_web_answer(text: &str) -> String {
+    let mut out = text
+        .replace("[](@mark_underline=1)", "")
+        .replace("[](@mark_underline=2)", "")
+        .replace("[](@mark_underline=3)", "")
+        .replace("[](@mark_underline=4)", "")
+        .replace("[](@mark_underline=5)", "")
+        .replace("[](@mark_underline=6)", "")
+        .replace("[](@mark_underline=7)", "")
+        .replace("[](@mark_underline=8)", "")
+        .replace("[](@mark_underline=9)", "")
+        .replace("[](@mark_underline=10)", "")
+        .replace("[](@mark_underline=11)", "")
+        .replace("[](@mark_underline=12)", "")
+        .replace("[](@mark_underline=13)", "")
+        .replace("[](@mark_underline=14)", "")
+        .replace("[](@mark_underline=15)", "")
+        .replace("[](@mark_underline=16)", "")
+        .replace("[](@mark_underline=17)", "")
+        .replace("[](@mark_underline=18)", "");
+    // [citation:N] 通用清理（N 最多 3 位）
+    let mut out2 = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(pos) = rest.find("[citation:") {
+        let after = &rest[pos..];
+        if let Some(close_rel) = after.find(']') {
+            let inner = &after[10..close_rel];
+            if !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()) && inner.len() <= 3 {
+                out2.push_str(&rest[..pos]);
+                rest = &after[close_rel + 1..];
+                continue;
+            }
+        }
+        out2.push_str(&rest[..pos + 10]);
+        rest = &rest[pos + 10..];
+    }
+    out2.push_str(rest);
+    // 收敛 3+ 连续换行
+    let mut out3 = String::with_capacity(out2.len());
+    let mut nl = 0usize;
+    for ch in out2.chars() {
+        if ch == '\n' { nl += 1; } else { nl = 0; }
+        if nl <= 2 { out3.push(ch); }
+    }
+    out3
+}
 /// 单个平台的网页回答结果
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -783,6 +831,11 @@ pub async fn ask_web(
             }
         }
     }
+    for a in &mut answers {
+        if !a.error.is_empty() { continue; }
+        a.content = clean_web_answer(&a.content);
+    }
+
     Ok(answers)
 }
 
@@ -904,4 +957,26 @@ pub async fn relay_health() -> AppResult<Vec<crate::intel::FeedEntry>> {
         extra: String::new(),
     });
     Ok(out)
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::clean_web_answer;
+
+    #[test]
+    fn test_clean_citation_marks() {
+        let raw = "工商底数已经对齐：北京风合信息咨询有限公司，代码 91110117MA7NDNE544。[](@mark_underline=1)[citation:1][](@mark_underline=2)[](@mark_";
+        let out = clean_web_answer(raw);
+        assert!(!out.contains("mark_underline"), "残留 mark_underline: {out}");
+        assert!(!out.contains("[citation:1]"), "残留 citation: {out}");
+        assert!(out.contains("91110117MA7NDNE544"));
+    }
+
+    #[test]
+    fn test_clean_preserves_chinese_and_brackets() {
+        let raw = "正常**加粗**和[链接](https://a.com)保留 [citation:99] 删除";
+        let out = clean_web_answer(raw);
+        assert!(out.contains("[链接](https://a.com)"));
+        assert!(!out.contains("[citation:99]"));
+    }
 }

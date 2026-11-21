@@ -570,7 +570,7 @@ ${lines.join("\n")}
     const el = node;
     const tag = el.tagName.toLowerCase();
     const cls = typeof el.className === "string" ? el.className : "";
-    if (tag === "button" || tag === "svg" || tag === "style" || tag === "script" || /think|reason|citation|source|search-guid|bubble|toolcall|footer|action|copy|toolbar/i.test(cls)) {
+    if (tag === "button" || tag === "svg" || tag === "style" || tag === "script" || tag === "sup" || tag === "cite" || /think|reason|citation|source|search-guid|bubble|toolcall|footer|action|copy|toolbar|mark-underline|ref|footnote/i.test(cls) || /mark.?underline|citation|footnote/i.test(el.getAttribute("data-type") || "") || el.getAttribute("data-mark") != null) {
       return "";
     }
     if (tag === "br") return "\n";
