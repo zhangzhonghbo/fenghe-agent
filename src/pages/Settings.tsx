@@ -25,6 +25,14 @@ import type { ConnectionTest, RemoteLinkStatus, Settings as SettingsType } from 
 
 type Tab = "model" | "server" | "agent" | "data" | "account";
 
+function rateLabel(r?: { minIntervalMs: number; maxRpm: number; jitterMinMs: number; jitterMaxMs: number }): string {
+  if (!r) return "均衡模式";
+  if (r.minIntervalMs >= 8000 && r.maxRpm <= 6) return "🛡️ 稳健防封";
+  if (r.minIntervalMs <= 1500) return "⚡ 火力全开";
+  if (r.minIntervalMs === 4000 && r.maxRpm === 12) return "⚖️ 均衡模式";
+  return "🔧 自定义";
+}
+
 export default function Settings() {
   const { settings, saveSettings, paths, refreshPaths } = useApp();
   const toast = useToast();
@@ -120,13 +128,29 @@ export default function Settings() {
                   </button>
                 </div>
                 <Field label="网页中继默认平台" hint="工作台推理引擎选「网页免 Token 中转」时，用这家已登录平台回答">
-                  <select className="input" value={llm.webProvider || "deepseek"} onChange={(e) => setLlm({ webProvider: e.target.value })}>
+                  <select className="input" value={llm.webProvider || "yuanbao"} onChange={(e) => setLlm({ webProvider: e.target.value })}>
                     <option value="deepseek">DeepSeek</option>
                     <option value="doubao">豆包</option>
                     <option value="qianwen">千问</option>
                     <option value="yuanbao">腾讯元宝</option>
                   </select>
                 </Field>
+                <div
+                  className="card"
+                  style={{ padding: "10px 12px", cursor: "pointer", borderColor: "var(--accent)" }}
+                  title="点击前往网页中继页调整"
+                  onClick={() => {
+                    window.location.hash = "#/relay";
+                    window.dispatchEvent(new CustomEvent("fh-relay-scroll-rate"));
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 650, marginBottom: 3 }}>
+                    🛡️ 网页中继防封号频率限制 —— {rateLabel(settings?.relay)}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                    同平台最小间隔 {(settings?.relay?.minIntervalMs ?? 4000)}ms · 每分钟上限 {settings?.relay?.maxRpm ?? 12} 次 · 抖动 {settings?.relay?.jitterMinMs ?? 300}~{settings?.relay?.jitterMaxMs ?? 800}ms。点击去调整 →
+                  </div>
+                </div>
 
                 {llm.mode === "byok" ? (
                   <>

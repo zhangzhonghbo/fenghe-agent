@@ -38,7 +38,7 @@ impl Default for RelayState {
                 extension_version: String::new(),
                 tabs: Vec::new(),
                 rate_statuses: Vec::new(),
-                rate_limit: RelayRateLimit::default(),
+                rate_limit: crate::store::load_settings_from_disk().relay,
                 providers: known_providers(),
                 last_hello_at: None,
                 last_ping_at: None,
@@ -481,6 +481,10 @@ pub fn set_relay_rate_limit(state: State<'_, RelayState>, config: RelayRateLimit
         jitter_max_ms: config.jitter_max_ms.max(config.jitter_min_ms),
     };
     state.status.lock().unwrap().rate_limit = sanitized.clone();
+    // 持久化到 settings（重启不丢）
+    let mut settings = crate::store::load_settings_from_disk();
+    settings.relay = sanitized.clone();
+    let _ = crate::store::persist_settings(&settings);
     Ok(sanitized)
 }
 

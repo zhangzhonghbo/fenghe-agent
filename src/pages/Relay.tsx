@@ -14,7 +14,18 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { Field, useToast } from "../components/UI";
-import type { ChromeEnv, ExtensionStatus } from "../lib/types";
+import type { ChromeEnv, ExtensionStatus, RelayRateLimit } from "../lib/types";
+// 防封档位预设
+const RATE_PRESETS: { key: string; label: string; cfg: RelayRateLimit }[] = [
+  { key: "safe", label: "🛡️ 稳健防封（默认）", cfg: { minIntervalMs: 8000, maxRpm: 6, jitterMinMs: 800, jitterMaxMs: 2500 } },
+  { key: "balance", label: "⚖️ 均衡模式", cfg: { minIntervalMs: 4000, maxRpm: 12, jitterMinMs: 300, jitterMaxMs: 800 } },
+  { key: "turbo", label: "⚡ 火力全开", cfg: { minIntervalMs: 1500, maxRpm: 25, jitterMinMs: 100, jitterMaxMs: 300 } },
+];
+function ratePresetKey(r: RelayRateLimit, key: string): boolean {
+  const hit = RATE_PRESETS.find((p) => p.cfg.minIntervalMs === r.minIntervalMs && p.cfg.maxRpm === r.maxRpm && p.cfg.jitterMinMs === r.jitterMinMs && p.cfg.jitterMaxMs === r.jitterMaxMs);
+  return key ? hit?.key === key : !hit;
+}
+
 
 export default function Relay() {
   const toast = useToast();
@@ -206,10 +217,26 @@ export default function Relay() {
         <div className="card">
           <div className="card-title">
             <Sliders />
-            防封频率保护
+            🛡️ 网页中继防封号频率限制
           </div>
           <div className="card-sub" style={{ marginBottom: 12 }}>
-            按平台独立滑动窗口限流 + 拟人抖动延迟，降低账号风控概率
+            对同一 AI 网页平台（DeepSeek / 豆包 / 千问 / 元宝）实行独立排队冷却与拟人随机延迟，保存时同步到中继服务端与 Chrome 扩展
+          </div>
+          <div className="row wrap" style={{ gap: 6, marginBottom: 12 }}>
+            {RATE_PRESETS.map((ps) => (
+              <button
+                key={ps.key}
+                className={`btn ${ratePresetKey(rate, ps.key) ? "primary" : "ghost"} sm`}
+                style={{ height: 28 }}
+                onClick={() => {
+                  setRate({ ...ps.cfg });
+                  api.setRateLimit(ps.cfg).then(() => toast("ok", `已切换：${ps.label}`)).catch((e) => toast("error", String(e)));
+                }}
+              >
+                {ps.label}
+              </button>
+            ))}
+            <span className="badge">{ratePresetKey(rate, "") ? "🔧 自定义" : ""}</span>
           </div>
           <div className="grid c2">
             <Field label="最小间隔（毫秒）">
@@ -225,9 +252,21 @@ export default function Relay() {
               <input className="input" type="number" value={rate.jitterMaxMs} onChange={(e) => setRate({ ...rate, jitterMaxMs: Number(e.target.value) })} />
             </Field>
           </div>
-          <button className="btn ghost sm" onClick={saveRate}>
-            保存限流配置
-          </button>
+          <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+            <button className="btn ghost sm" onClick={saveRate}>
+              保存限流配置
+            </button>
+            <button
+              className="btn ghost sm"
+              onClick={() => {
+                const def = RATE_PRESETS[0].cfg;
+                setRate({ ...def });
+                api.setRateLimit(def).then(() => toast("ok", "已恢复默认（稳健防封）")).catch((e) => toast("error", String(e)));
+              }}
+            >
+              恢复默认
+            </button>
+          </div>
 
           <div className="row wrap" style={{ marginTop: 14, gap: 6 }}>
             {(status?.rateStatuses ?? []).length === 0 && <span className="card-sub">暂无平台限流状态</span>}
