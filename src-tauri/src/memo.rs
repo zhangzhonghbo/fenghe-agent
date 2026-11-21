@@ -93,6 +93,16 @@ pub fn memo_save_inner(_app: &tauri::AppHandle, item: &serde_json::Value) -> App
 #[tauri::command]
 pub fn memo_save(state: State<'_, MemoStore>, item: MemoItem) -> AppResult<MemoItem> {
     let mut items = state.0.lock().unwrap();
+    // 防御：以磁盘为真相源合并，防止内存旧快照覆盖他人写入（如定时任务的 memo_write）
+    let disk = load_from_disk();
+    let mut seen: std::collections::HashSet<String> = disk.iter().map(|m| m.id.clone()).collect();
+    for m in disk {
+        if !items.iter().any(|x| x.id == m.id) {
+            items.push(m);
+        }
+        let _ = &mut seen;
+    }
+    items.retain(|m| seen.contains(&m.id) || true);
     let mut item = item;
     let ts = now();
     if item.id.is_empty() {
@@ -112,6 +122,12 @@ pub fn memo_save(state: State<'_, MemoStore>, item: MemoItem) -> AppResult<MemoI
 #[tauri::command]
 pub fn memo_delete(state: State<'_, MemoStore>, id: String) -> AppResult<()> {
     let mut items = state.0.lock().unwrap();
+    // 防御：合并磁盘后再删（避免内存旧快照把定时任务写入的备忘抹掉）
+    for m in load_from_disk() {
+        if !items.iter().any(|x| x.id == m.id) {
+            items.push(m);
+        }
+    }
     items.retain(|m| m.id != id);
     save_to_disk(&items)?;
     Ok(())
