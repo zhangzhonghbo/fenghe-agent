@@ -38,8 +38,10 @@
   function waitMs(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
-  function fillComposerElement(composer, text) {
+  async function fillComposerElement(composer, text) {
     composer.focus();
+    // 拟人：聚焦后先"想想"（150~600ms）
+    await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 450)));
     if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) {
       const proto = composer instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -212,7 +214,7 @@
       if (!composer) {
         throw new Error("\u672A\u627E\u5230 DeepSeek \u8F93\u5165\u6846\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u5E76\u505C\u7559\u5728\u5BF9\u8BDD\u9875\u9762");
       }
-      fillComposerElement(composer, prompt);
+      await fillComposerElement(composer, prompt);
       await triggerSubmit(composer, [
         'button[data-testid="send-button"]',
         'button[aria-label*="\u53D1\u9001"]',
@@ -255,7 +257,7 @@
       if (!composer) {
         throw new Error("\u672A\u627E\u5230\u8C46\u5305\u8F93\u5165\u6846\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u5E76\u5728\u5BF9\u8BDD\u9875");
       }
-      fillComposerElement(composer, prompt);
+      await fillComposerElement(composer, prompt);
       await triggerSubmit(composer, [
         'button[data-testid="chat_input_send_button"]',
         "button#flow-end-msg-send",
@@ -299,7 +301,7 @@
       if (!composer) {
         throw new Error("\u672A\u627E\u5230\u5343\u95EE\u8F93\u5165\u6846\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u5E76\u505C\u7559\u5728\u5343\u95EE\u7F51\u9875");
       }
-      fillComposerElement(composer, prompt);
+      await fillComposerElement(composer, prompt);
       await triggerSubmit(composer, [
         'button[aria-label*="\u53D1\u9001"]',
         '[data-testid*="send" i]',
@@ -344,7 +346,7 @@
       if (!composer) {
         throw new Error("\u672A\u627E\u5230\u817E\u8BAF\u5143\u5B9D\u8F93\u5165\u6846\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u5E76\u5728\u5BF9\u8BDD\u9875");
       }
-      fillComposerElement(composer, prompt);
+      await fillComposerElement(composer, prompt);
       await triggerSubmit(composer, [
         "a#yuanbao-send-btn",
         'button[data-testid="send-button"]',
@@ -461,6 +463,10 @@
             }
             if (message.newChat) {
               await adapter.clickNewChat();
+              // 拟人：新对话后像人在"看页面"，随机停留 1~4 秒并轻微滚动
+              await humanPause(1000, 4000);
+              humanScroll();
+              await humanPause(300, 900);
             }
             // 等待页面就绪：上一轮还在生成时输入框被禁用，直接注入会被吞掉。
             // 检测：输入框可见可交互，且页面无"停止生成"类按钮；最长等 90s。
@@ -481,6 +487,8 @@
                 })
               })
             );
+            // 拟人：输入前最后停顿（0.5~1.8s）
+            await humanPause(500, 1800);
             await adapter.injectAndSubmit(message.prompt ?? "");
             sendResponse({ ok: true, provider: adapter.provider });
           } catch (err) {
@@ -497,6 +505,26 @@
     });
   }
   var forwardToBackground2;
+
+  // 拟人行为：随机停顿 + 轻微滚动（降低自动化行为特征）
+  function humanPause(minMs, maxMs) {
+    const ms = minMs + Math.floor(Math.random() * Math.max(1, maxMs - minMs + 1));
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function humanScroll() {
+    try {
+      const steps = 1 + Math.floor(Math.random() * 3);
+      let done = 0;
+      const tick = () => {
+        if (done >= steps) return;
+        window.scrollBy({ top: 40 + Math.floor(Math.random() * 120), behavior: "smooth" });
+        done += 1;
+        setTimeout(tick, 200 + Math.floor(Math.random() * 300));
+      };
+      tick();
+    } catch (_) { /* 无关紧要 */ }
+  }
+
   function queryFirstByPriority(root, selectors) {
     for (const sel of selectors) {
       const el = root.querySelector(sel);
