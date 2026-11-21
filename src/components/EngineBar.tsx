@@ -16,7 +16,16 @@ export function setEngine(mode: EngineMode) {
 }
 
 export function currentWebProvider(): string {
-  return localStorage.getItem("fh-web-provider") || "deepseek";
+  // 一次性迁移：v1.0.1 起默认平台改为元宝
+  if (!localStorage.getItem("fh-provider-migrated")) {
+    localStorage.setItem("fh-provider-migrated", "1");
+    const cur = localStorage.getItem("fh-web-provider");
+    if (!cur || cur === "deepseek") {
+      localStorage.setItem("fh-web-provider", "yuanbao");
+      return "yuanbao";
+    }
+  }
+  return localStorage.getItem("fh-web-provider") || "yuanbao";
 }
 
 export function setWebProvider(p: string) {

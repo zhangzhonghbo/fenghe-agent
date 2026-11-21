@@ -30,7 +30,7 @@ impl Default for RelayRateLimit {
 }
 
 fn default_web_provider() -> String {
-    "deepseek".into()
+    "yuanbao".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

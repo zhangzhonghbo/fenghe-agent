@@ -1174,8 +1174,9 @@ pub async fn prompt_optimize(app: AppHandle, prompt: String, kind: String) -> Ap
         attachments: vec![],
         skills: vec![],
         workspace_dir: String::new(),
-        llm_mode: String::new(), // 跟随默认引擎
-        web_providers: vec![],
+        // 优化提示词固定走网页中继（用用户已登录的网页 AI，零 API 费用）
+        llm_mode: "web".into(),
+        web_providers: vec!["yuanbao".into()],
         agent_extra: String::new(),
     };
     // 不走任务追踪：临时用 quiet 直连

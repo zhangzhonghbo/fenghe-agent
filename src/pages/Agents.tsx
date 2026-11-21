@@ -93,7 +93,7 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
             <Clock size={13} />
             定时任务{enabledCount ? `（${enabledCount} 个启用）` : ""}
           </button>
-          <button className="btn primary sm" onClick={() => setEditing({ id: "", name: "", emoji: "🤖", description: "", skills: [], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "chat", builtin: false, createdAt: "", updatedAt: "" })}>
+          <button className="btn primary sm" onClick={() => setEditing({ id: "", name: "", emoji: "🤖", description: "", skills: [], engine: "web", webProvider: "yuanbao", systemExtra: "", workspace: "chat", builtin: false, createdAt: "", updatedAt: "" })}>
             <Plus size={13} />
             新建智能体
           </button>
@@ -112,7 +112,7 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
               onClick={() =>
                 setSchedDraft({
                   id: "", name: "", kind: "daily", dailyTime: "08:00", intervalMins: 60,
-                  prompt: "", workspace: "chat", engine: "web", webProvider: "deepseek",
+                  prompt: "", workspace: "chat", engine: "web", webProvider: "yuanbao",
                   status: "enabled", lastRunAt: "", lastResult: "", createdAt: "", runState: "idle",
                 })
               }
@@ -357,7 +357,7 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                   className="btn ghost sm"
                   disabled={optLoading}
                   style={{ height: 26, color: "var(--accent)" }}
-                  title="AI 把随手写的指令改写成结构化任务指令（明确产物落盘）"
+                  title="走网页中继（元宝）：AI 把随手写的指令改写成结构化任务指令，明确产物落盘"
                   onClick={async () => {
                     if (!schedDraft.prompt.trim()) {
                       toast("error", "先写一句原始指令再优化");
@@ -374,8 +374,8 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                     }
                   }}
                 >
-                  {optLoading ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                  {optLoading ? "优化中…" : "优化提示词"}
+                  {optLoading && <Loader2 size={12} className="spin" />}
+                  {optLoading ? "元宝优化中…" : "✨ 优化提示词（元宝）"}
                 </button>
                 <div style={{ fontSize: 12, color: "var(--muted)", flex: 1 }}>
                   执行时使用：网页中继 · {schedDraft.webProvider}；按优化指令落盘产物

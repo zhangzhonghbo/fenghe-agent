@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoApproveLowRisk: true,
   llm: {
     mode: "byok",
-    webProvider: "deepseek",
+    webProvider: "yuanbao",
     byokEndpoint: "https://api.deepseek.com/v1",
     byokApiKey: "",
     byokModel: "deepseek-chat",
