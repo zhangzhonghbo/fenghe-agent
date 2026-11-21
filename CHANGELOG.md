@@ -6,6 +6,11 @@
 
 ## [1.0.1] - 2025-11-18
 
+### 定时任务产物排查 + memo 防御加固
+- 排查结论：定时任务 12:14 确实执行成功（汇总新闻+写备忘 ✅）；产物是"备忘"而非文件——工作备忘页查看
+- 发现并修复竞态：UI 保存/删除备忘以内存快照写盘，可能覆盖定时任务 memo_write 的并发写入 → 改为写前合并磁盘真相源
+- schedules.json 字段为 camelCase（lastRunAt），排查脚本曾误读为 None
+
 ### Windows 安装包（CI 云端构建）
 - GitHub 仓库 zhangzhonghbo/fenghe-agent（私有）+ Actions 构建流水线（Windows NSIS + macOS dmg 双产物）
 - Windows 兼容层：platform_open（explorer/xdg-open）、PowerShell Toast 通知、USERPROFILE 推断、bundle targets 全平台
