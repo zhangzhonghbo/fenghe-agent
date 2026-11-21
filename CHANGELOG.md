@@ -6,6 +6,12 @@
 
 ## [1.0.1] - 2025-11-18
 
+### Windows 安装包（CI 云端构建）
+- GitHub 仓库 zhangzhonghbo/fenghe-agent（私有）+ Actions 构建流水线（Windows NSIS + macOS dmg 双产物）
+- Windows 兼容层：platform_open（explorer/xdg-open）、PowerShell Toast 通知、USERPROFILE 推断、bundle targets 全平台
+- 攻坚记录：pnpm-workspace 补 packages 字段 → WiX MSI 中文码页 LGHT0311 弃用 → NSIS（简中安装向导）成功
+- 产物：风合智能体平台_1.0.1_x64-setup.exe（NSIS 简中向导）+ aarch64 dmg
+
 ### 发码体验修复与增强
 - 修复连点 5 次清零计数导致发码卡永不显示的 bug（独立开关状态）
 - 连点门槛降为 3 次；支持「记住管理密钥」（PBKDF2 加盐哈希存本机，不落明文）
