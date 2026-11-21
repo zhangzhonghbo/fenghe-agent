@@ -283,7 +283,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (r: RouteKey) =>
             <span className="dash-count">{running.length}</span>
           </div>
           {running.map((t) => (
-            <div key={t.id} className="task-card running" onClick={() => onNavigate((t.kind === "devenv" ? "devenv" : t.kind === "office" ? "office" : "ask") as RouteKey)}>
+            <div key={t.id} className="task-card running" onClick={() => onNavigate((t.kind === "devenv" ? "devenv" : t.kind === "office" ? "office" : t.kind === "schedule" ? "agents" : "ask") as RouteKey)}>
               <div className="task-card-icon running">
                 <Loader2 size={16} className="spin" />
               </div>
@@ -323,7 +323,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (r: RouteKey) =>
           </div>
         ) : (
           finished.map((t) => (
-            <div key={t.id} className="task-card" onClick={() => onNavigate((t.kind === "devenv" ? "devenv" : t.kind === "office" ? "office" : "ask") as RouteKey)}>
+            <div key={t.id} className="task-card" onClick={() => onNavigate((t.kind === "devenv" ? "devenv" : t.kind === "office" ? "office" : t.kind === "schedule" ? "agents" : "ask") as RouteKey)}>
               <div className={`task-card-icon ${t.status}`}>
                 {t.status === "done" ? <CheckCircle2 size={15} /> : t.status === "running" ? <Loader2 size={15} className="spin" /> : <XCircle size={15} />}
               </div>

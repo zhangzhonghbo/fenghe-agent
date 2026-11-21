@@ -333,6 +333,15 @@ async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
         "【定时任务 {}】请执行：{}\n完成后把关键结论写入工作备忘（memo_write）。",
         item.name, item.prompt
     );
+    // 注册任务台追踪（任务卡在"任务"页可见）
+    crate::agent::register_task_track_pub(
+        &app,
+        &format!("⏰ {}", item.name),
+        &item.prompt,
+        "schedule",
+        &session_id,
+        &item.engine,
+    );
     let req = crate::types::AgentTurnRequest {
         prompt,
         session_id: session_id.clone(),
@@ -402,6 +411,14 @@ async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
             this.map(|x| x.last_result.clone()).unwrap_or_default(),
         )
     };
+    let digest_for_track = digest.clone();
+    // 任务台收尾（摘要/产物写入任务卡）
+    crate::agent::finish_task_track_by_session(
+        &app,
+        &session_id,
+        &digest_for_track,
+        if digest_for_track.starts_with('✅') { "done" } else if digest_for_track.starts_with('❌') { "failed" } else { "done" },
+    );
     let _ = save_to_disk(&items);
     drop(items);
     let _ = app.emit("schedule-ran", serde_json::json!({ "id": item.id, "name": item.name, "artifacts": arts }));

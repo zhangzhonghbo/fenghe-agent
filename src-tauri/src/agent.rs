@@ -1040,7 +1040,7 @@ fn finish_task_track(app: &AppHandle, req: &AgentTurnRequest, content: &str, sta
     finish_task_track_by_session(app, &req.session_id, content, status)
 }
 
-fn finish_task_track_by_session(app: &AppHandle, session_id: &str, content: &str, status: &str) {
+pub fn finish_task_track_by_session(app: &AppHandle, session_id: &str, content: &str, status: &str) {
     let st = if !status.is_empty() {
         status.to_string()
     } else if content.contains('⚠') && content.trim().starts_with('⚠') {
