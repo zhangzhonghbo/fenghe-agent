@@ -9,6 +9,8 @@ import type { AgentCard, ScheduleItem } from "../lib/types";
  * 智能体页：员工卡片（技能组合+引擎+岗位指令）+ 定时任务管理。
  * 点卡片 → 带着智能体配置进入对应工作台。
  */
+const WEEK_CN: Record<number, string> = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日" };
+
 export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => void }) {
   const toast = useToast();
   const [cards, setCards] = useState<AgentCard[]>([]);
@@ -136,7 +138,7 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                   <div className="task-card-title">
                     {s.name}
                     <span className="task-status running" style={{ marginLeft: 8 }}>
-                      {s.kind === "daily" ? `每天 ${s.dailyTime}` : `每 ${s.intervalMins} 分钟`}
+                      {s.kind === "daily" ? `每天 ${s.dailyTime}` : s.kind === "weekly" ? `每周${WEEK_CN[s.weeklyDay ?? 1]} ${s.dailyTime}` : `每 ${s.intervalMins} 分钟`}
                     </span>
                     {s.runState === "running" && (
                       <span className="task-status running" style={{ marginLeft: 6, color: "var(--accent)" }}>
@@ -157,7 +159,7 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                   <div className="task-card-sub">{s.prompt.slice(0, 60)}</div>
                   <div className="task-card-sub" style={{ fontSize: 11 }}>
                     {s.lastRunAt && <>上次：{s.lastRunAt.slice(5, 16).replace("T", " ")} · </>}
-                    {s.status === "enabled" && s.runState === "idle" && (s.kind === "daily" ? <>下次：每天 {s.dailyTime}</> : <>间隔 {s.intervalMins} 分钟</>)}
+                    {s.status === "enabled" && s.runState === "idle" && (s.kind === "daily" ? <>下次：每天 {s.dailyTime}</> : s.kind === "weekly" ? <>下次：每周{WEEK_CN[s.weeklyDay ?? 1]} {s.dailyTime}</> : <>间隔 {s.intervalMins} 分钟</>)}
                   </div>
                   {s.lastResult && <div className="task-summary">{s.lastResult}</div>}
                   {s.lastArtifacts && s.lastArtifacts.length > 0 && (
@@ -338,10 +340,24 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
               <div style={{ display: "flex", gap: 8 }}>
                 <select className="input" style={{ width: 130 }} value={schedDraft.kind} onChange={(e) => setSchedDraft({ ...schedDraft, kind: e.target.value })}>
                   <option value="daily">每天定时</option>
+                  <option value="weekly">每周定时</option>
                   <option value="interval">固定间隔</option>
                 </select>
                 {schedDraft.kind === "daily" ? (
                   <input type="time" className="input" value={schedDraft.dailyTime} onChange={(e) => setSchedDraft({ ...schedDraft, dailyTime: e.target.value })} />
+                ) : schedDraft.kind === "weekly" ? (
+                  <>
+                    <select className="input" style={{ width: 100 }} value={String(schedDraft.weeklyDay ?? 1)} onChange={(e) => setSchedDraft({ ...schedDraft, weeklyDay: Number(e.target.value) })}>
+                      <option value="1">周一</option>
+                      <option value="2">周二</option>
+                      <option value="3">周三</option>
+                      <option value="4">周四</option>
+                      <option value="5">周五</option>
+                      <option value="6">周六</option>
+                      <option value="7">周日</option>
+                    </select>
+                    <input type="time" className="input" value={schedDraft.dailyTime} onChange={(e) => setSchedDraft({ ...schedDraft, dailyTime: e.target.value })} />
+                  </>
                 ) : (
                   <input type="number" min={5} className="input" value={schedDraft.intervalMins} onChange={(e) => setSchedDraft({ ...schedDraft, intervalMins: Number(e.target.value) || 60 })} />
                 )}

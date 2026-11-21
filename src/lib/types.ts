@@ -292,6 +292,8 @@ export interface ScheduleItem {
   kind: string;
   /** daily 的 HH:MM */
   dailyTime: string;
+  /** weekly 的星期几（1=周一…7=周日） */
+  weeklyDay?: number;
   intervalMins: number;
   prompt: string;
   workspace: string;

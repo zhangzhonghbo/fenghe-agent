@@ -1,4 +1,5 @@
 //! 定时任务：到点自动执行智能体任务（本地调度器）
+use chrono::Datelike;
 use crate::error::AppResult;
 use crate::paths::app_data_dir;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,12 @@ pub struct ScheduleItem {
     pub kind: String,
     /// daily 的 HH:MM（本地时区）
     pub daily_time: String,
+    /// weekly 的星期几（1=周一 … 7=周日，ISO 编号），仅 kind=weekly 时有效
+    #[serde(default, rename = "weeklyDay")]
+    pub weekly_day: u32,
+    /// daily/weekly 共用：HH:MM（weekly 也用 daily_time 字段存时刻）
+    #[serde(default)]
+    pub _unused_weekly_time: String,
     /// interval 的间隔分钟
     pub interval_mins: u64,
     /// 执行内容（作为 prompt 发给智能体）
@@ -39,6 +46,8 @@ pub struct ScheduleItem {
 impl Default for ScheduleItem {
     fn default() -> Self {
         Self {
+            weekly_day: 1,
+            _unused_weekly_time: String::new(),
             id: String::new(),
             name: String::new(),
             kind: "daily".into(),
@@ -273,6 +282,11 @@ pub fn spawn_scheduler(app: AppHandle) {
                             "daily" => {
                                 // 今天该时刻后未跑过
                                 daily_due(s, now_t) && !s.last_run_at.starts_with(&today)
+                            }
+                            "weekly" => {
+                                // ISO：周一=1…周日=7
+                                let iso = chrono::Local::now().weekday().number_from_monday();
+                                iso == s.weekly_day.clamp(1, 7) && daily_due(s, now_t) && !s.last_run_at.starts_with(&today)
                             }
                             "interval" => {
                                 if s.last_run_at.is_empty() {
