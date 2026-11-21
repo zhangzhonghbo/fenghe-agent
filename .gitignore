@@ -1,0 +1,9 @@
+node_modules/
+dist/
+src-tauri/target/
+release/
+.cargohome/
+tools/.secret
+*.dmg
+.DS_Store
+logs/

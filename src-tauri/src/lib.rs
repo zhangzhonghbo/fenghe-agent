@@ -1,0 +1,397 @@
+mod agent;
+mod agents;
+mod auth;
+mod billing;
+mod backup;
+mod gsearch;
+mod intel;
+mod kb;
+mod license;
+mod pipeline;
+mod preview;
+mod devenv;
+mod error;
+mod llm;
+mod memo;
+mod office;
+mod paths;
+mod relay;
+mod remote;
+mod sandbox;
+mod schedules;
+mod skills;
+mod store;
+mod tasks;
+mod types;
+mod workspace;
+
+use std::sync::Mutex;
+
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::store::{AppStateStore, AuthStore, SettingsStore};
+
+#[tauri::command]
+fn get_about() -> serde_json::Value {
+    json!({
+        "name": types::APP_NAME,
+        "version": types::APP_VERSION,
+        "identifier": "com.fenghe.desktop",
+        "protocol": "fenghe://",
+        "description": "多端个人 AI 提问·办公·开发一体化智能体平台",
+        "serverBaseUrl": types::DEFAULT_SERVER_BASE_URL,
+        "credits": "风合智能体平台 · Fenghe Agent Platform",
+        "year": 2025,
+        "links": [
+            { "label": "官网", "url": "https://fenghe.ai" },
+            { "label": "使用文档", "url": "https://fenghe.ai/docs" }
+        ]
+    })
+}
+
+#[tauri::command]
+fn open_workspace_path(app: AppHandle, path: Option<String>) -> Result<String, String> {
+    let root = store::workspace_root_from(&app);
+    let target = match path {
+        Some(p) if !p.trim().is_empty() => {
+            let pb = std::path::PathBuf::from(&p);
+            if pb.is_absolute() { pb } else { root.join(pb) }
+        }
+        _ => root,
+    };
+    platform_open(&target, false)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// 跨平台打开文件/文件夹（macOS open / Windows explorer / Linux xdg-open）
+fn platform_open(target: &std::path::Path, reveal: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut c = std::process::Command::new("open");
+        if reveal {
+            c.arg("-R");
+        }
+        c.arg(target).status().map_err(|e| format!("打开 Finder 失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut c = std::process::Command::new("explorer");
+        if reveal {
+            c.arg("/select,");
+        }
+        c.arg(target).status().map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .status()
+            .map_err(|e| format!("打开文件管理器失败: {e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    {
+        Ok(())
+    }
+}
+
+fn extension_bundle_dir(app: &AppHandle) -> std::path::PathBuf {
+    if let Ok(res) = app.path().resource_dir() {
+        let p = res.join("extension");
+        if p.exists() {
+            return p;
+        }
+    }
+    // 开发态回退：工程根目录下的 extension/
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|p| p.join("extension"))
+        .unwrap_or_else(|| std::path::PathBuf::from("extension"))
+}
+
+#[tauri::command]
+fn check_chrome_environment(app: AppHandle) -> Result<serde_json::Value, String> {
+    let candidates = [
+        "/Applications/Google Chrome.app",
+        "/Applications/Microsoft Edge.app",
+        "/Applications/Chromium.app",
+    ];
+    let found = candidates.iter().find(|p| std::path::Path::new(p).exists()).copied();
+    let ext = extension_bundle_dir(&app);
+    Ok(json!({
+        "chromeInstalled": found.is_some(),
+        "chromePath": found.unwrap_or(""),
+        "extensionDetected": found.is_some(),
+        "extensionBundlePath": ext.to_string_lossy(),
+        "extensionExists": ext.exists(),
+        "downloadUrl": "https://www.google.com/chrome/",
+        "hint": if found.is_some() {
+            "首次使用请在 Chrome 中打开 chrome://extensions，开启开发者模式并「加载已解压的扩展程序」，选择上面的扩展目录。"
+        } else {
+            "未检测到 Chrome 系浏览器，请先安装 Google Chrome。"
+        }
+    }))
+}
+
+#[tauri::command]
+fn reveal_extension_folder(app: AppHandle) -> Result<String, String> {
+    let ext = extension_bundle_dir(&app);
+    if !ext.exists() {
+        return Err("未找到扩展目录（extension）".into());
+    }
+    platform_open(&ext, false)?;
+    Ok(ext.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn reveal_workspace_file(app: AppHandle, path: String) -> Result<String, String> {
+    let root = crate::paths::workspace_root(None);
+    // 仅允许工作区内的文件，防止任意路径打开
+    let full = if std::path::Path::new(&path).is_absolute() {
+        std::path::PathBuf::from(&path)
+    } else {
+        root.join(&path)
+    };
+    let canonical = full.canonicalize().map_err(|_| "文件不存在".to_string())?;
+    if !canonical.starts_with(root.canonicalize().unwrap_or(root.clone())) {
+        return Err("只允许打开工作区内的文件".into());
+    }
+    platform_open(&canonical, true)?;
+    Ok(canonical.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn launch_chrome_with_extension(app: AppHandle) -> Result<String, String> {
+    let ext = extension_bundle_dir(&app);
+    if !ext.exists() {
+        return Err("未找到扩展目录（extension）".into());
+    }
+    let chrome = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ]
+    .iter()
+    .find(|p| std::path::Path::new(p).exists())
+    .ok_or_else(|| "未检测到 Chrome 系浏览器，请先安装 Google Chrome".to_string())?;
+    std::process::Command::new(chrome)
+        .arg(format!("--load-extension={}", ext.to_string_lossy()))
+        .arg("--new-window")
+        .spawn()
+        .map_err(|e| format!("启动浏览器失败: {e}"))?;
+    Ok(format!("已启动浏览器并加载扩展：{}", ext.display()))
+}
+
+#[tauri::command]
+fn get_logs_dir() -> String {
+    paths::logs_dir().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn ping() -> String {
+    "pong".to_string()
+}
+
+pub fn run() {
+    let settings = store::load_settings_from_disk();
+    let auth = store::load_auth_from_disk();
+    let app_state = store::load_app_state_from_disk();
+    let remote_config = remote::load_config();
+
+    tauri::Builder::default()
+        .manage(SettingsStore(Mutex::new(settings)))
+        .manage(AuthStore(Mutex::new(auth)))
+        .manage(AppStateStore(Mutex::new(app_state)))
+        .manage(memo::MemoStore(Mutex::new(memo::load_all())))
+        .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
+        .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
+        .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
+        .manage(kb::KbStore(Mutex::new(kb::load_all())))
+        .manage(pipeline::PipelineStore(Mutex::new(pipeline::load_all())))
+        .manage(intel::IntelCache(Mutex::new(std::collections::HashMap::new())))
+        .manage(intel::AccountStore(Mutex::new(intel::load_accounts())))
+        .manage(intel::GhSubStore(Mutex::new(intel::load_subs())))
+        .manage(schedules::CancelFlags(Mutex::new(std::collections::HashMap::new())))
+        .manage(relay::RelayState::default())
+        .manage(agent::AgentRuntime::default())
+        .manage(devenv::DevProcessStore(Mutex::new(Vec::new())))
+        .manage(remote::RemoteState {
+            status: Mutex::new(types::RemoteLinkStatus {
+                configured: !remote_config.server_domain.is_empty(),
+                ..Default::default()
+            }),
+            config: Mutex::new(remote_config),
+            shutdown: Mutex::new(None),
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let settings_state = handle.state::<SettingsStore>();
+            let settings = settings_state.0.lock().unwrap().clone();
+            let root = paths::workspace_root(Some(&settings.workspace_dir));
+            if let Err(e) = paths::ensure_dirs(&root) {
+                eprintln!("[fenghe] 初始化工作区目录失败: {e}");
+            }
+            if let Err(e) = skills::seed_builtin_skills(&root) {
+                eprintln!("[fenghe] 释放内置技能失败: {e}");
+            }
+            // 把工作区路径写回设置（首次启动时留空）
+            if settings.workspace_dir.trim().is_empty() {
+                let mut s = settings.clone();
+                s.workspace_dir = root.to_string_lossy().to_string();
+                let _ = store::persist_settings(&s);
+                *settings_state.0.lock().unwrap() = s;
+            }
+            // 本地中继 WebSocket 服务
+            relay::spawn_server(handle.clone());
+            // 定时任务调度器
+            schedules::spawn_scheduler(handle.clone());
+            // 工作区预览服务
+            preview::spawn_preview_server(crate::paths::workspace_root(None));
+            let _ = handle.emit("app-ready", json!({ "version": types::APP_VERSION }));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // 基础
+            get_about,
+            get_logs_dir,
+            ping,
+            open_workspace_path,
+            check_chrome_environment,
+            reveal_extension_folder,
+            reveal_workspace_file,
+            launch_chrome_with_extension,
+            // 设置与状态
+            store::load_settings,
+            store::save_settings,
+            store::get_app_paths,
+            store::load_app_state_file,
+            store::save_app_state_file,
+            memo::memo_list,
+            memo::memo_save,
+            memo::memo_delete,
+            memo::memo_toggle_pin,
+            tasks::task_list,
+            tasks::task_save,
+            tasks::task_delete,
+            tasks::task_append_step,
+            tasks::task_extract_artifacts,
+            agents::agent_card_list,
+            agents::agent_card_save,
+            agents::agent_card_delete,
+            schedules::schedule_list,
+            schedules::schedule_save,
+            schedules::schedule_delete,
+            schedules::schedule_toggle,
+            schedules::schedule_run_now,
+            schedules::schedule_cancel,
+            schedules::schedule_next_run,
+            kb::kb_list,
+            kb::kb_save,
+            kb::kb_delete,
+            kb::kb_toggle,
+            kb::kb_search,
+            kb::kb_ingest_file,
+            kb::kb_collect_internal,
+            pipeline::pipeline_templates,
+            pipeline::pipeline_runs,
+            pipeline::pipeline_run,
+            pipeline::pipeline_run_delete,
+            intel::intel_hot,
+            intel::intel_github,
+            intel::intel_web_read,
+            intel::account_list,
+            intel::account_save,
+            intel::account_delete,
+            intel::account_fetch,
+            intel::gh_sub_list,
+            intel::gh_sub_save,
+            intel::gh_sub_delete,
+            intel::gh_sub_check,
+            relay::relay_health,
+            relay::connection_center,
+            preview::preview_base_url,
+            license::auth_register,
+            license::auth_login,
+            license::auth_current,
+            license::auth_logout,
+            license::license_activate,
+            license::license_status,
+            license::license_keygen,
+            preview::preview_tree,
+            preview::preview_read_raw,
+            preview::preview_list,
+            gsearch::global_search,
+            backup::backup_export,
+            backup::backup_import,
+            backup::update_check,
+            store::export_report_file,
+            store::get_session,
+            store::clear_session,
+            // 工作区
+            workspace::get_agent_workspace_info,
+            workspace::list_workspace_files,
+            workspace::read_workspace_file,
+            workspace::save_workspace_file,
+            workspace::delete_workspace_file,
+            workspace::set_agent_workspace_dir,
+            workspace::humanize_size,
+            // 技能
+            skills::list_skills,
+            skills::create_custom_skill,
+            skills::delete_custom_skill,
+            skills::import_skill_from_source,
+            skills::get_skill_content,
+            // 开发环境
+            devenv::inspect_env,
+            devenv::scaffold_dev_project,
+            devenv::list_dev_projects,
+            devenv::setup_dev_project_env,
+            devenv::run_project,
+            devenv::list_dev_processes,
+            devenv::kill_dev_process,
+            // 办公
+            office::office_tool,
+            office::office_check_env,
+            // 模型
+            llm::call_external_llm,
+            llm::test_llm_connection,
+            llm::stream_external_llm,
+            // 账号
+            auth::auth_send_code,
+            auth::auth_login_by_password,
+            auth::auth_login_by_code,
+            auth::auth_login_local,
+            auth::auth_get_me,
+            auth::auth_verify_session,
+            // 订阅
+            billing::list_plans,
+            billing::create_order,
+            billing::check_order,
+            // 远程接入
+            remote::remote_get_status,
+            remote::remote_get_remote_config,
+            remote::remote_set_remote_config,
+            remote::remote_get_qrcode,
+            remote::remote_bind,
+            remote::remote_unbind,
+            remote::remote_connect,
+            remote::remote_send_reply,
+            // 网页中继
+            relay::get_extension_status,
+            relay::request_tabs_refresh,
+            relay::open_ai_tabs_via_extension,
+            relay::dispatch_prompt_to_extension,
+            relay::ask_web_relay,
+            relay::set_relay_rate_limit,
+            relay::get_relay_rate_limit,
+            // Agent
+            agent::run_agent_turn,
+            agent::cancel_agent_turn,
+            agent::respond_agent_approval,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running 风合智能体平台");
+}

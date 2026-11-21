@@ -1,0 +1,336 @@
+import { useEffect, useState } from "react";
+import { Bot, Clock, Pencil, Play, Plus, Trash2, Zap, Loader2 } from "lucide-react";
+import type { RouteKey } from "../App";
+import { api } from "../lib/api";
+import { useToast } from "../components/UI";
+import type { AgentCard, ScheduleItem } from "../lib/types";
+
+/**
+ * 智能体页：员工卡片（技能组合+引擎+岗位指令）+ 定时任务管理。
+ * 点卡片 → 带着智能体配置进入对应工作台。
+ */
+export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => void }) {
+  const toast = useToast();
+  const [cards, setCards] = useState<AgentCard[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [editing, setEditing] = useState<AgentCard | null>(null);
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [schedDraft, setSchedDraft] = useState<ScheduleItem | null>(null);
+
+  const load = () => {
+    api.agentCardList().then(setCards).catch(() => {});
+    api.scheduleList().then(setSchedules).catch(() => {});
+  };
+  useEffect(load, []);
+  useEffect(() => {
+    if (schedOpen) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [schedOpen]);
+
+  function run(agent: AgentCard) {
+    sessionStorage.setItem(
+      "fh-agent-launch",
+      JSON.stringify({ agentId: agent.id, skills: agent.skills, engine: agent.engine, webProvider: agent.webProvider, systemExtra: agent.systemExtra, at: Date.now() })
+    );
+    const r = agent.workspace === "devenv" ? "devenv" : agent.workspace === "office" ? "office" : "chat";
+    onNavigate(r as RouteKey);
+  }
+
+  async function del(agent: AgentCard) {
+    await api.agentCardDelete(agent.id).catch(() => {});
+    load();
+    toast("info", "已删除");
+  }
+
+  async function saveCard() {
+    if (!editing) return;
+    if (!editing.name.trim()) {
+      toast("error", "请填写名称");
+      return;
+    }
+    try {
+      await api.agentCardSave(editing);
+      setEditing(null);
+      load();
+      toast("ok", "智能体已保存");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function toggleSched(s: ScheduleItem) {
+    setSchedules(await api.scheduleToggle(s.id).catch(() => schedules));
+  }
+
+  async function saveSched() {
+    if (!schedDraft) return;
+    if (!schedDraft.name.trim() || !schedDraft.prompt.trim()) {
+      toast("error", "请填写名称和执行内容");
+      return;
+    }
+    try {
+      await api.scheduleSave(schedDraft);
+      setSchedDraft(null);
+      load();
+      toast("ok", "定时任务已保存，到点自动执行");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const enabledCount = schedules.filter((s) => s.status === "enabled").length;
+
+  return (
+    <div className="agents-page">
+      <div className="agents-head">
+        <div>
+          <h2 className="page-title">智能体</h2>
+          <div className="page-sub">每个智能体 = 技能组合 + 默认引擎 + 岗位指令，点卡片即开工</div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn ghost sm" onClick={() => setSchedOpen((v) => !v)}>
+            <Clock size={13} />
+            定时任务{enabledCount ? `（${enabledCount} 个启用）` : ""}
+          </button>
+          <button className="btn primary sm" onClick={() => setEditing({ id: "", name: "", emoji: "🤖", description: "", skills: [], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "chat", builtin: false, createdAt: "", updatedAt: "" })}>
+            <Plus size={13} />
+            新建智能体
+          </button>
+        </div>
+      </div>
+
+      {/* 定时任务面板 */}
+      {schedOpen && (
+        <div className="dash-section">
+          <div className="dash-section-head">
+            <Zap size={14} />
+            <b>定时任务</b>
+            <button
+              className="btn ghost sm"
+              style={{ height: 24, marginLeft: "auto" }}
+              onClick={() =>
+                setSchedDraft({
+                  id: "", name: "", kind: "daily", dailyTime: "08:00", intervalMins: 60,
+                  prompt: "", workspace: "chat", engine: "web", webProvider: "deepseek",
+                  status: "enabled", lastRunAt: "", lastResult: "", createdAt: "", runState: "idle",
+                })
+              }
+            >
+              <Plus size={12} />
+              新建
+            </button>
+          </div>
+          {schedules.length === 0 ? (
+            <div className="empty" style={{ padding: "20px 16px" }}>
+              <div className="empty-title">还没有定时任务</div>
+              <div className="empty-desc">例如：每天 8:00「汇总今天的科技新闻要点并写入备忘」</div>
+            </div>
+          ) : (
+            schedules.map((s) => (
+              <div key={s.id} className="task-card" style={{ cursor: "default" }}>
+                <div className={`task-card-icon ${s.runState === "running" ? "running" : s.status === "enabled" ? "done" : ""}`}>
+                  {s.runState === "running" ? <Loader2 size={15} className="spin" /> : <Clock size={15} />}
+                </div>
+                <div className="task-card-main">
+                  <div className="task-card-title">
+                    {s.name}
+                    <span className="task-status running" style={{ marginLeft: 8 }}>
+                      {s.kind === "daily" ? `每天 ${s.dailyTime}` : `每 ${s.intervalMins} 分钟`}
+                    </span>
+                    {s.runState === "running" && (
+                      <span className="task-status running" style={{ marginLeft: 6, color: "var(--accent)" }}>
+                        执行中…
+                      </span>
+                    )}
+                    {s.runState === "cancelling" && (
+                      <span className="task-status" style={{ marginLeft: 6, color: "var(--warning, #e6a23c)" }}>
+                        中止中…
+                      </span>
+                    )}
+                    {s.status === "disabled" && (
+                      <span className="task-status" style={{ marginLeft: 6, color: "var(--faint)" }}>
+                        已暂停
+                      </span>
+                    )}
+                  </div>
+                  <div className="task-card-sub">{s.prompt.slice(0, 60)}</div>
+                  <div className="task-card-sub" style={{ fontSize: 11 }}>
+                    {s.lastRunAt && <>上次：{s.lastRunAt.slice(5, 16).replace("T", " ")} · </>}
+                    {s.status === "enabled" && s.runState === "idle" && (s.kind === "daily" ? <>下次：每天 {s.dailyTime}</> : <>间隔 {s.intervalMins} 分钟</>)}
+                  </div>
+                  {s.lastResult && <div className="task-summary">{s.lastResult}</div>}
+                </div>
+                {s.runState === "running" || s.runState === "cancelling" ? (
+                  <button
+                    className="btn ghost sm"
+                    style={{ height: 24, color: "var(--danger)" }}
+                    onClick={async () => {
+                      await api.scheduleCancel(s.id).catch(() => {});
+                      load();
+                    }}
+                  >
+                    中止
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="btn primary sm"
+                      style={{ height: 24 }}
+                      onClick={async () => {
+                        try {
+                          await api.scheduleRunNow(s.id);
+                          toast("ok", "已触发执行");
+                          setTimeout(load, 800);
+                        } catch (e) {
+                          toast("error", e instanceof Error ? e.message : String(e));
+                        }
+                      }}
+                    >
+                      立即跑
+                    </button>
+                    <button className="btn ghost sm" style={{ height: 24 }} onClick={() => toggleSched(s)}>
+                      {s.status === "enabled" ? "暂停" : "继续"}
+                    </button>
+                    <button className="btn ghost sm" style={{ height: 24 }} onClick={() => setSchedDraft({ ...s })}>
+                      <Pencil size={12} />
+                    </button>
+                  </>
+                )}
+                <button
+                  className="btn ghost sm"
+                  style={{ height: 24, color: "var(--danger)" }}
+                  onClick={async () => {
+                    await api.scheduleDelete(s.id).catch(() => {});
+                    load();
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* 卡片网格 */}
+      <div className="agents-grid">
+        {cards.map((a) => (
+          <div key={a.id} className="agent-card" onClick={() => run(a)}>
+            <div className="agent-card-emoji">{a.emoji}</div>
+            <div className="agent-card-name">
+              {a.name}
+              {a.builtin && <span className="agent-badge">内置</span>}
+            </div>
+            <div className="agent-card-desc">{a.description}</div>
+            <div className="agent-card-meta">
+              <span>{a.workspace === "devenv" ? "💻 开发台" : a.workspace === "office" ? "📄 办公台" : "💬 对话"}</span>
+              <span>·</span>
+              <span>{a.engine === "web" ? `🌐 ${a.webProvider || "deepseek"}` : a.engine === "ollama" ? "🏠 本地" : "🔑 API"}</span>
+              {a.skills.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span>{a.skills.length} 技能</span>
+                </>
+              )}
+            </div>
+            <div className="agent-card-ops" onClick={(e) => e.stopPropagation()}>
+              <button className="btn primary sm" style={{ height: 26 }} onClick={() => run(a)}>
+                <Play size={12} />
+                开始
+              </button>
+              <button className="btn ghost sm" style={{ height: 26 }} onClick={() => setEditing({ ...a })}>
+                <Pencil size={12} />
+              </button>
+              <button className="btn ghost sm" style={{ height: 26, color: "var(--danger)" }} onClick={() => del(a)}>
+                <Trash2 size={12} />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* 智能体编辑弹窗 */}
+      {editing && (
+        <div className="modal-mask" onClick={() => setEditing(null)}>
+          <div className="modal" style={{ width: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-title" style={{ marginBottom: 12 }}>
+              <Bot />
+              {editing.id ? "编辑智能体" : "新建智能体"}
+            </div>
+            <div className="form-grid" style={{ gap: 10, display: "grid" }}>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input className="input" style={{ width: 70, textAlign: "center", fontSize: 20 }} value={editing.emoji} onChange={(e) => setEditing({ ...editing, emoji: e.target.value.slice(0, 2) })} />
+                <input className="input" placeholder="名称（如：合同审查员）" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+              </div>
+              <input className="input" placeholder="一句话描述它的职责" value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
+              <input className="input" placeholder="技能（逗号分隔，如 office-word,contract-review）" value={editing.skills.join(",")} onChange={(e) => setEditing({ ...editing, skills: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <select className="input" value={editing.workspace} onChange={(e) => setEditing({ ...editing, workspace: e.target.value })}>
+                  <option value="chat">对话工作台</option>
+                  <option value="office">办公工作台</option>
+                  <option value="devenv">开发工作台</option>
+                </select>
+                <select className="input" value={editing.engine} onChange={(e) => setEditing({ ...editing, engine: e.target.value })}>
+                  <option value="web">网页中继</option>
+                  <option value="byok">专用 API</option>
+                  <option value="ollama">本地 Ollama</option>
+                </select>
+                {editing.engine === "web" && (
+                  <select className="input" value={editing.webProvider} onChange={(e) => setEditing({ ...editing, webProvider: e.target.value })}>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="yuanbao">腾讯元宝</option>
+                    <option value="doubao">豆包</option>
+                    <option value="qianwen">千问</option>
+                  </select>
+                )}
+              </div>
+              <textarea className="input" rows={3} placeholder="岗位指令（每次运行附加给它的系统提示）" value={editing.systemExtra} onChange={(e) => setEditing({ ...editing, systemExtra: e.target.value })} />
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
+              <button className="btn ghost sm" onClick={() => setEditing(null)}>取消</button>
+              <button className="btn primary sm" onClick={saveCard}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 定时任务编辑弹窗 */}
+      {schedDraft && (
+        <div className="modal-mask" onClick={() => setSchedDraft(null)}>
+          <div className="modal" style={{ width: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-title" style={{ marginBottom: 12 }}>
+              <Clock />
+              {schedDraft.id ? "编辑定时任务" : "新建定时任务"}
+            </div>
+            <div style={{ gap: 10, display: "grid" }}>
+              <input className="input" placeholder="任务名（如：每日资讯汇总）" value={schedDraft.name} onChange={(e) => setSchedDraft({ ...schedDraft, name: e.target.value })} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <select className="input" style={{ width: 130 }} value={schedDraft.kind} onChange={(e) => setSchedDraft({ ...schedDraft, kind: e.target.value })}>
+                  <option value="daily">每天定时</option>
+                  <option value="interval">固定间隔</option>
+                </select>
+                {schedDraft.kind === "daily" ? (
+                  <input type="time" className="input" value={schedDraft.dailyTime} onChange={(e) => setSchedDraft({ ...schedDraft, dailyTime: e.target.value })} />
+                ) : (
+                  <input type="number" min={5} className="input" value={schedDraft.intervalMins} onChange={(e) => setSchedDraft({ ...schedDraft, intervalMins: Number(e.target.value) || 60 })} />
+                )}
+                <select className="input" style={{ width: 150 }} value={schedDraft.workspace} onChange={(e) => setSchedDraft({ ...schedDraft, workspace: e.target.value })}>
+                  <option value="chat">对话工作台</option>
+                  <option value="office">办公工作台</option>
+                  <option value="devenv">开发工作台</option>
+                </select>
+              </div>
+              <textarea className="input" rows={3} placeholder="执行内容（到点自动发给智能体的指令）" value={schedDraft.prompt} onChange={(e) => setSchedDraft({ ...schedDraft, prompt: e.target.value })} />
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                执行时使用：网页中继 · {schedDraft.webProvider}；结论自动写入工作备忘
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
+              <button className="btn ghost sm" onClick={() => setSchedDraft(null)}>取消</button>
+              <button className="btn primary sm" onClick={saveSched}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

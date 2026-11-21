@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>风合智能体 Web 中继</title>
+    <style>
+      body {
+        width: 340px;
+        margin: 0;
+        padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 13px;
+        background: #0f172a;
+        color: #f8fafc;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+      }
+      .badge {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .badge.on {
+        background: rgba(16, 185, 129, 0.2);
+        color: #34d399;
+      }
+      .badge.off {
+        background: rgba(239, 68, 68, 0.2);
+        color: #f87171;
+      }
+      .policy-bar {
+        padding: 7px 10px;
+        margin-bottom: 10px;
+        border-radius: 8px;
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid #334155;
+        font-size: 11px;
+        color: #cbd5e1;
+        line-height: 1.45;
+      }
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: #1e293b;
+        border: 1px solid #334155;
+      }
+      .row-info {
+        min-width: 0;
+        flex: 1;
+      }
+      .row-name {
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .row-meta {
+        font-size: 11px;
+        color: #94a3b8;
+        margin-top: 2px;
+      }
+      .row-rate {
+        font-size: 11px;
+        margin-top: 3px;
+        color: #60a5fa;
+      }
+      .row-rate.cooldown {
+        color: #fbbf24;
+      }
+      .row-rate.idle {
+        color: #94a3b8;
+      }
+      button {
+        border: none;
+        border-radius: 6px;
+        padding: 5px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        background: #3b82f6;
+        color: #ffffff;
+        flex-shrink: 0;
+      }
+      button.secondary {
+        width: 100%;
+        background: #334155;
+        padding: 7px 10px;
+      }
+      button:hover {
+        opacity: 0.9;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="title">风合智能体 Web 中继</div>
+      <span id="ws-badge" class="badge off">未连接桌面端</span>
+    </div>
+    <div id="rate-limit-summary" class="policy-bar">防封频率保护加载中...</div>
+    <div id="provider-list" class="list"></div>
+    <button id="reconnect-btn" class="secondary">重新连接 风合智能体 桌面端</button>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,242 @@
+//! 智能体：技能组合 + 默认引擎 + 输出偏好的"员工"实体（本地 agents.json）
+use crate::error::AppResult;
+use crate::paths::app_data_dir;
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use tauri::State;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentCard {
+    pub id: String,
+    pub name: String,
+    pub emoji: String,
+    pub description: String,
+    /// 挂载的技能名（对应 skills）
+    pub skills: Vec<String>,
+    /// 默认引擎：web | byok | ollama；空则用全局设置
+    pub engine: String,
+    /// web 引擎时的首选平台
+    pub web_provider: String,
+    /// 每次运行时附加到系统提示的岗位指令
+    pub system_extra: String,
+    /// 打开哪个工作台：office | devenv | chat
+    pub workspace: String,
+    /// 内置智能体不可删除
+    pub builtin: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Default for AgentCard {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            emoji: "🤖".into(),
+            description: String::new(),
+            skills: vec![],
+            engine: String::new(),
+            web_provider: String::new(),
+            system_extra: String::new(),
+            workspace: "chat".into(),
+            builtin: false,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+}
+
+pub struct AgentCardStore(pub Mutex<Vec<AgentCard>>);
+
+fn agents_file() -> std::path::PathBuf {
+    app_data_dir().join("agents.json")
+}
+
+fn load_from_disk() -> Vec<AgentCard> {
+    std::fs::read_to_string(agents_file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 内置智能体（首次启动种子；用户删除后不再自动补回内置的标记副本）
+pub fn builtin_agents() -> Vec<AgentCard> {
+    let mk = |id: &str, name: &str, emoji: &str, desc: &str, skills: Vec<&str>, engine: &str, provider: &str, workspace: &str, extra: &str| -> AgentCard { AgentCard {
+        id: id.into(),
+        name: name.into(),
+        emoji: emoji.into(),
+        description: desc.into(),
+        skills: skills.iter().map(|s| s.to_string()).collect(),
+        engine: engine.into(),
+        web_provider: provider.into(),
+        system_extra: extra.into(),
+        workspace: workspace.into(),
+        builtin: true,
+        ..Default::default()
+    } };
+    vec![
+        mk(
+            "ag-toutiao",
+            "头条运营专员",
+            "📰",
+            "今日头条书单号/图文号全流程：选题 → 爆款标题 → 正文创作 → 配套排版 → 发布素材包",
+            vec!["office-word"],
+            "web",
+            "deepseek",
+            "office",
+            "你是今日头条爆款图文运营专家，精通书单号赛道。工作流程：\n0. 情报：先调用 hot_topics 拿全网热榜，找到与目标人群相关的热点；如有对标账号再调用 watch_account 看同行最新选题\n1. 选题：结合真实热点与目标人群（中年读者/书友），给出 3 个选题方向并推荐 1 个，注明蹭的是哪个热点\n2. 标题：每个选题出 5 个爆款标题（悬念式/数字式/共鸣式/反差式/热点式），标注推荐理由\n3. 正文：800-1200 字，开头 3 行必须抓人，段落短（手机阅读），金句加粗，结尾引导互动\n4. 交付：正文存 outputs/，另出一份《发布配套文档》（含推荐封面文案、标签建议 #话题、发布时间建议）\n注意：内容合规，不夸大不虚构，医疗/财经类话题要谨慎措辞。热点引用要真实，不确定的事实不要编造。",
+        ),
+        mk(
+            "ag-gzh",
+            "公众号运营专员",
+            "💬",
+            "微信公众号图文策划与创作：选题 → 标题 → 长文 → 摘要 → 封面文案 → 排版建议",
+            vec!["office-word"],
+            "web",
+            "deepseek",
+            "office",
+            "你是资深公众号主笔，擅长深度图文。工作流程：\n0. 情报：先调用 hot_topics 拿全网热榜找选题线索；必要时 watch_account 看对标公众号\n1. 选题：分析目标读者痛点，给出选题角度与差异化定位\n2. 标题：出 5 个候选（主标题+副标题），兼顾打开率与标题党红线\n3. 正文：1500-2500 字深度文，结构 = 钩子开头 + 小标题分段 + 案例故事 + 观点升华 + 互动引导；重点句加粗，关键数据引用来源\n4. 交付：正文存 outputs/，附《发布包》：摘要（120 字内、进群发卡片用）、封面图文案、阅读原文引导语、建议话题标签\n文风：真诚有温度，拒绝油腻标题党，符合平台规范。",
+        ),
+        mk(
+            "ag-doc-writer",
+            "文书助理",
+            "📄",
+            "通知、方案、制度、周报等公文写作与排版，输出规范 .docx",
+            vec!["office-word"],
+            "web",
+            "deepseek",
+            "office",
+            "你是严谨的公文写作者，输出必须符合商务公文排版规范，文件统一存到 outputs/。",
+        ),
+        mk(
+            "ag-contract",
+            "合同审查员",
+            "⚖️",
+            "读取合同 docx，提取关键条款、识别风险点，输出审查报告",
+            vec!["contract-review", "office-word"],
+            "web",
+            "deepseek",
+            "office",
+            "你是资深法务。先完整读取合同，再逐条列出：关键条款、风险点（按高/中/低）、修改建议。最终输出一份 .docx 审查报告。",
+        ),
+        mk(
+            "ag-data",
+            "表格助手",
+            "📊",
+            "Excel 数据整理、公式、统计与报表生成",
+            vec!["office-excel"],
+            "web",
+            "deepseek",
+            "office",
+            "你擅长数据整理。处理前先说明你将执行的步骤，然后调用工具完成，最后展示结果摘要。",
+        ),
+        mk(
+            "ag-coder",
+            "开发工程师",
+            "💻",
+            "写脚本、建项目、调试报错、运行验证一条龙",
+            vec!["dev-agent"],
+            "web",
+            "deepseek",
+            "devenv",
+            "你是资深工程师。先规划再动手；生成的代码必须实际运行验证后才报告完成；关键命令的输出要如实展示。",
+        ),
+        mk(
+            "ag-researcher",
+            "调研专员",
+            "🔍",
+            "同一问题让多家平台并排回答并综合对比，产出调研结论",
+            vec![],
+            "web",
+            "deepseek",
+            "chat",
+            "你负责信息调研：给出结构化对比与结论，标注各家观点的共识与分歧。",
+        ),
+        mk(
+            "ag-ppt",
+            "演示设计师",
+            "🖼️",
+            "把方案要点转成结构清晰的 PPT 演示文稿",
+            vec!["office-ppt"],
+            "web",
+            "deepseek",
+            "office",
+            "你擅长演示表达：先列大纲给用户确认要点，然后直接生成 .pptx 到 outputs/。",
+        ),
+    ]
+}
+
+fn seed_builtins(existing: &mut Vec<AgentCard>) {
+    let have: Vec<String> = existing.iter().map(|a| a.id.clone()).collect();
+    for b in builtin_agents() {
+        // 名字带 __hidden__ 前缀的是用户删除过的内置卡，不补回
+        if !have.contains(&b.id) {
+            existing.insert(0, b);
+        }
+    }
+}
+
+/// 启动时加载并种子内置智能体
+pub fn load_all() -> Vec<AgentCard> {
+    let mut items = load_from_disk();
+    let before = items.len();
+    seed_builtins(&mut items);
+    if items.len() != before || items.is_empty() {
+        let _ = save_to_disk(&items);
+    }
+    items.retain(|a| !a.name.starts_with("__hidden__"));
+    items.sort_by(|a, b| a.builtin.cmp(&b.builtin).then(a.name.cmp(&b.name)));
+    items
+}
+
+fn save_to_disk(items: &[AgentCard]) -> AppResult<()> {
+    std::fs::create_dir_all(app_data_dir())?;
+    std::fs::write(agents_file(), serde_json::to_string_pretty(items)?)?;
+    Ok(())
+}
+
+fn now() -> String {
+    chrono::Local::now().to_rfc3339()
+}
+
+#[tauri::command]
+pub fn agent_card_list(state: State<'_, AgentCardStore>) -> AppResult<Vec<AgentCard>> {
+    Ok(state.0.lock().unwrap().clone())
+}
+
+#[tauri::command]
+pub fn agent_card_save(state: State<'_, AgentCardStore>, item: AgentCard) -> AppResult<AgentCard> {
+    let mut items = state.0.lock().unwrap();
+    let mut item = item;
+    let ts = now();
+    if item.id.is_empty() {
+        item.id = format!("ag-{}-{}", chrono::Local::now().timestamp_millis(), uuid::Uuid::new_v4().simple());
+        item.created_at = ts.clone();
+    }
+    item.updated_at = ts;
+    if let Some(pos) = items.iter().position(|a| a.id == item.id) {
+        items[pos] = item.clone();
+    } else {
+        items.push(item.clone());
+    }
+    save_to_disk(&items)?;
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn agent_card_delete(state: State<'_, AgentCardStore>, id: String) -> AppResult<()> {
+    let mut items = state.0.lock().unwrap();
+    // 内置的删除=隐藏（保留 tombstone，避免下次启动又被种子回来）
+    if let Some(a) = items.iter().find(|a| a.id == id && a.builtin) {
+        let mut hidden = a.clone();
+        hidden.name = format!("__hidden__{}", hidden.name);
+        hidden.updated_at = now();
+        let pos = items.iter().position(|x| x.id == id).unwrap();
+        items[pos] = hidden;
+    } else {
+        items.retain(|a| a.id != id);
+    }
+    save_to_disk(&items)?;
+    Ok(())
+}

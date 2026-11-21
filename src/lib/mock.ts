@@ -1,0 +1,530 @@
+/**
+ * 浏览器预览用的模拟层。
+ *
+ * 当页面不在 Tauri 容器中运行（例如直接用 Vite 打开做视觉验收）时，
+ * 所有 invoke 都会被这里拦截并返回合理的演示数据，便于评审 UI 与交互。
+ * 在真实桌面应用中（存在 window.__TAURI_INTERNALS__）本文件完全不生效。
+ */
+
+export const IN_TAURI =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
+
+const now = () => new Date().toISOString();
+const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 9)}`;
+
+const DEMO_ROOT = "~/FengheWorkspace";
+
+const SKILLS = [
+  {
+    name: "office-word",
+    displayName: "Word 文档处理",
+    version: "1.0.0",
+    description: "Word 文档专业处理与排版生成：双向读取解析合同/公文，提取条款与表格；输出符合商务公文排版规范的 .docx。",
+    keywords: ["word", "docx", "文档", "合同", "公文", "排版"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/office-word/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 技能定位\n为企业经营与日常办公提供专业、严谨的 Word 文档处理能力。\n",
+  },
+  {
+    name: "office-excel",
+    displayName: "Excel 台账分析",
+    version: "1.0.0",
+    description: "Excel 表格数据分析与格式化生成：读取 xlsx/xls/csv，清洗提取与统计汇总，导出带深色表头的 .xlsx。",
+    keywords: ["excel", "xlsx", "表格", "台账", "报表"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/office-excel/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 技能定位\n面向经营分析与数据整理场景。\n",
+  },
+  {
+    name: "office-ppt",
+    displayName: "PPT 演示文稿",
+    version: "1.0.0",
+    description: "PPT 演示文稿提炼与排版生成：将商业企划、工作总结、汇报方案生成 16:9 专业演示文稿。",
+    keywords: ["ppt", "pptx", "演示", "汇报"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/office-ppt/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 技能定位\n把长文档或业务思路提炼为结构清晰的演示文稿。\n",
+  },
+  {
+    name: "office-pdf",
+    displayName: "PDF 解析提炼",
+    version: "1.0.0",
+    description: "PDF 文档高保真读取、解析与提炼：逐页提取合同条款、行业研报与公文，支持归纳摘要与导出整理。",
+    keywords: ["pdf", "研报", "条款", "摘要"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/office-pdf/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 技能定位\n处理合同、研报、公文等 PDF 长文档。\n",
+  },
+  {
+    name: "contract-review",
+    displayName: "合同智能审查",
+    version: "1.0.0",
+    description: "商务与法律合同智能审查：逐条排查合规与风险，输出高/中/低风险清单及「原条款 vs 建议修改」对照表。",
+    keywords: ["合同", "审查", "合规", "风险", "法务"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/contract-review/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 审查框架\n1. 主体与效力\n2. 权利义务\n3. 违约与救济\n",
+  },
+  {
+    name: "mindmap",
+    displayName: "思维导图 / 流程图",
+    version: "1.0.0",
+    description: "将业务方案、会议纪要、SOP 或系统架构拆解为 Mermaid mindmap 与 flowchart。",
+    keywords: ["思维导图", "流程图", "mermaid", "架构"],
+    category: "office",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/mindmap/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 适用场景\n把知识密度高的方案整理为可渲染的结构图。\n",
+  },
+  {
+    name: "brain-topic-architect",
+    displayName: "商业诊断与选题立项",
+    version: "1.0.0",
+    description: "面向内容与商业方向的诊断助手：分析赛道、受众与竞品，给出选题矩阵、差异化定位与立项方案。",
+    keywords: ["选题", "定位", "竞品", "商业", "立项"],
+    category: "analysis",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/brain-topic-architect/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 诊断框架\n1. 赛道扫描\n2. 受众画像\n3. 竞品拆解\n",
+  },
+  {
+    name: "dev-agent",
+    displayName: "开发工程 Agent",
+    version: "1.0.0",
+    description: "全栈与工程化开发助手：脚手架搭建、环境配置、自动化脚本、排错调试，覆盖 Python/Node/前端/Rust。",
+    keywords: ["开发", "脚手架", "debug", "报错", "接口"],
+    category: "dev",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/dev-agent/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 工程准则\n1. 新建项目先 scaffold\n2. 修改文件先 read\n3. 修复后必须验证\n",
+  },
+  {
+    name: "skill-creator",
+    displayName: "技能创造与导入",
+    version: "1.0.0",
+    description: "把对话中的最佳 SOP 封装为可复用 SKILL.md，也支持从 GitHub / HTTP URL 或本地路径导入外部技能。",
+    keywords: ["创建技能", "导入技能", "封装技能", "skill"],
+    category: "general",
+    source: "workspace",
+    path: `${DEMO_ROOT}/skills/skill-creator/SKILL.md`,
+    isBuiltin: true,
+    promptContent: "## 创建技能\n1. 提炼 SOP\n2. 调用 create_skill\n3. 校验名称与关键词\n",
+  },
+];
+
+const SETTINGS = {
+  serverBaseUrl: "https://api.fenghe.ai",
+  workspaceDir: DEMO_ROOT,
+  theme: "light",
+  language: "zh-CN",
+  autoApproveLowRisk: true,
+  llm: {
+    mode: "byok",
+    byokEndpoint: "https://api.deepseek.com/v1",
+    byokApiKey: "sk-demo-********************",
+    byokModel: "deepseek-chat",
+    ollamaEndpoint: "http://127.0.0.1:11434",
+    ollamaModel: "qwen2.5:14b",
+    temperature: 0.4,
+    deepseekApiKey: "",
+    mimoApiKey: "",
+    doubaoApiKey: "",
+  },
+  relay: { minIntervalMs: 4000, maxRpm: 12, jitterMinMs: 300, jitterMaxMs: 800 },
+};
+
+const PATHS = {
+  appDataDir: "~/Library/Application Support/com.fenghe.desktop",
+  workspaceRoot: DEMO_ROOT,
+  outputsDir: `${DEMO_ROOT}/outputs`,
+  devProjectsDir: `${DEMO_ROOT}/dev_projects`,
+  skillsDir: `${DEMO_ROOT}/skills`,
+  logsDir: "~/Library/Application Support/com.fenghe.desktop/logs",
+  os: "macos",
+  arch: "aarch64",
+  deviceId: "fh-8c41d2e9a7b34f60-20251117",
+  deviceName: "meinvjiejie",
+  version: "1.0.0",
+};
+
+const SESSION = {
+  token: "local-demo",
+  accountId: "local-demo",
+  deviceId: PATHS.deviceId,
+  deviceName: PATHS.deviceName,
+  expiresAt: Date.now() + 86400000 * 365,
+  profile: {
+    id: "local-demo",
+    phone: "本地模式",
+    name: "风合用户",
+    avatar: "",
+    plan: "本地版",
+    serviceStartAt: "2025-11-17",
+    serviceEndAt: null,
+    isExpired: false,
+  },
+};
+
+const MESSAGES = [
+  {
+    id: "m1",
+    role: "user",
+    content: "把这份季度经营数据整理成一份可以汇报的文档，并给出三条经营建议。",
+    createdAt: now(),
+  },
+  {
+    id: "m2",
+    role: "assistant",
+    content: `## 结论先行
+
+本季度营收 **425 万**，环比 **+18.3%**，新客贡献 62%；但客户集中度偏高，Top1 客户占比 24%，存在续约风险。
+
+### 关键动作
+
+| 动作 | 负责 | 时间 |
+| --- | --- | --- |
+| 华东渠道加密 | 销售 | 10 月 |
+| 续费自动化上线 | 运营 | 11 月 |
+| Top 客户专项拜访 | 客户成功 | 本周 |
+
+### 三条建议
+
+1. **分散集中度**：把 Top1 客户占比从 24% 压到 15% 以内，新增 3 家中型客户即可对冲。
+2. **把续费率变成过程指标**：上线续费自动化，按「到期前 60/30/7 天」三段触达。
+3. **渠道 ROI 复核**：华东新增渠道单客成本比存量高 34%，先用 8 周小规模验证再放量。
+
+> 已生成 \`outputs/季度经营分析.docx\`（含表格与排版），可直接用于汇报。`,
+    reasoning:
+      "需要先读取 Excel 汇总数据，统计环比与集中度；再按「结论—动作—建议」结构组织；最后调用 office_tool 生成 docx。",
+    toolCalls: [
+      {
+        id: "t1",
+        name: "office_tool",
+        arguments: { action: "read-excel", input: "outputs/2025Q3经营数据.xlsx" },
+        status: "done",
+        resultSummary: '{"ok":true,"kind":"excel","sheets":{"Sheet1":{"rowCount":4}}}',
+        durationMs: 412,
+      },
+      {
+        id: "t2",
+        name: "office_tool",
+        arguments: { action: "write-word", input: "outputs/.tmp.md", output: "outputs/季度经营分析.docx", title: "季度经营分析" },
+        status: "done",
+        resultSummary: '{"ok":true,"output":"/Users/meinvjiejie/FengheWorkspace/outputs/季度经营分析.docx","bytes":24188}',
+        durationMs: 869,
+      },
+    ],
+    createdAt: now(),
+  },
+];
+
+const STORE: Record<string, unknown> = {
+  get_about: {
+    name: "风合智能体平台",
+    version: "1.0.0",
+    identifier: "com.fenghe.desktop",
+    protocol: "fenghe://",
+    description: "多端个人 AI 提问·办公·开发一体化智能体平台",
+    serverBaseUrl: "https://api.fenghe.ai",
+    credits: "风合智能体平台 · Fenghe Agent Platform",
+    year: 2025,
+    links: [
+      { label: "官网", url: "https://fenghe.ai" },
+      { label: "使用文档", url: "https://fenghe.ai/docs" },
+    ],
+  },
+  load_settings: SETTINGS,
+  get_app_paths: PATHS,
+  get_session: SESSION,
+  load_app_state_file: { sessions: [], activeSessionId: "", model: "deepseek-chat" },
+  list_skills: SKILLS,
+  get_agent_workspace_info: {
+    root: DEMO_ROOT,
+    outputsDir: `${DEMO_ROOT}/outputs`,
+    devProjectsDir: `${DEMO_ROOT}/dev_projects`,
+    skillsDir: `${DEMO_ROOT}/skills`,
+    skillCount: SKILLS.length,
+    exists: true,
+  },
+  list_workspace_files: [
+    { name: "outputs", path: `${DEMO_ROOT}/outputs`, isDir: true, sizeBytes: 0, modifiedAt: "2025-11-17 21:42" },
+    { name: "dev_projects", path: `${DEMO_ROOT}/dev_projects`, isDir: true, sizeBytes: 0, modifiedAt: "2025-11-17 20:11" },
+    { name: "skills", path: `${DEMO_ROOT}/skills`, isDir: true, sizeBytes: 0, modifiedAt: "2025-11-17 19:03" },
+    { name: "季度经营分析.docx", path: `${DEMO_ROOT}/outputs/季度经营分析.docx`, isDir: false, sizeBytes: 24188, modifiedAt: "2025-11-17 21:40" },
+    { name: "2025Q3经营数据.xlsx", path: `${DEMO_ROOT}/outputs/2025Q3经营数据.xlsx`, isDir: false, sizeBytes: 41022, modifiedAt: "2025-11-17 21:12" },
+    { name: "合同审查意见书.docx", path: `${DEMO_ROOT}/outputs/合同审查意见书.docx`, isDir: false, sizeBytes: 31044, modifiedAt: "2025-11-16 18:20" },
+    { name: "README.md", path: `${DEMO_ROOT}/README.md`, isDir: false, sizeBytes: 1284, modifiedAt: "2025-11-15 09:31" },
+  ],
+  read_workspace_file: `# 风合工作区
+
+这个目录由风合智能体平台管理。
+
+- outputs/      生成的文档与报告
+- dev_projects/ 开发脚手架项目
+- skills/       技能库（SKILL.md）
+`,
+  inspect_env: {
+    tools: [
+      { name: "uv", displayName: "uv", description: "", installed: true, version: "uv 0.5.11", path: "/Users/meinvjiejie/.cargo/bin/uv" },
+      { name: "python", displayName: "Python 3", description: "", installed: true, version: "Python 3.12.7", path: "/opt/homebrew/bin/python3" },
+      { name: "node", displayName: "Node.js", description: "", installed: true, version: "v24.22.3", path: "/usr/local/bin/node" },
+      { name: "npm", displayName: "npm", description: "", installed: true, version: "11.12.1", path: "/usr/local/bin/npm" },
+      { name: "git", displayName: "Git", description: "", installed: true, version: "git version 2.47.1", path: "/usr/bin/git" },
+      { name: "cargo", displayName: "Rust cargo", description: "", installed: true, version: "cargo 1.99.0", path: "/Users/meinvjiejie/.cargo/bin/cargo" },
+      { name: "ffmpeg", displayName: "FFmpeg", description: "", installed: false, version: "", path: "" },
+    ],
+    platform: "macos-aarch64",
+    toolsReady: true,
+    uvInstalled: true,
+  },
+  list_dev_projects: [
+    { name: "report-service", path: `${DEMO_ROOT}/dev_projects/report-service`, createdAt: "2025-11-17 20:11", kind: "fastapi", envReady: true },
+    { name: "landing-page", path: `${DEMO_ROOT}/dev_projects/landing-page`, createdAt: "2025-11-16 15:02", kind: "web", envReady: false },
+  ],
+  list_dev_processes: [
+    { pid: 48213, projectName: "report-service", command: ".venv/bin/python main.py", startedAt: "2025-11-17 20:14:02", status: "running" },
+  ],
+  get_extension_status: {
+    connected: true,
+    wsUrl: "ws://127.0.0.1:19836",
+    extensionVersion: "1.0.0",
+    tabs: [
+      { tabId: 9931, provider: "deepseek", title: "DeepSeek - 探索未至之境", url: "https://chat.deepseek.com/", active: true, ready: true, supportsStreaming: true },
+      { tabId: 9932, provider: "doubao", title: "豆包 - 你的 AI 助手", url: "https://www.doubao.com/chat/", active: false, ready: true, supportsStreaming: true },
+    ],
+    rateStatuses: [
+      { provider: "deepseek", queueLength: 0, cooldownMs: 0, recentCount: 3, maxRpm: 12 },
+      { provider: "doubao", queueLength: 1, cooldownMs: 1200, recentCount: 5, maxRpm: 12 },
+    ],
+    rateLimit: { minIntervalMs: 4000, maxRpm: 12, jitterMinMs: 300, jitterMaxMs: 800 },
+    providers: [
+      { id: "deepseek", name: "DeepSeek", url: "https://chat.deepseek.com/", supportsStreaming: true, accentColor: "#4D6BFE" },
+      { id: "doubao", name: "豆包", url: "https://www.doubao.com/chat/", supportsStreaming: true, accentColor: "#0066FF" },
+      { id: "qianwen", name: "千问", url: "https://www.qianwen.com/", supportsStreaming: true, accentColor: "#635BFF" },
+      { id: "yuanbao", name: "腾讯元宝", url: "https://yuanbao.tencent.com/", supportsStreaming: false, accentColor: "#00A870" },
+    ],
+    lastHelloAt: "2025-11-17 21:38:14",
+  },
+  get_relay_rate_limit: { minIntervalMs: 4000, maxRpm: 12, jitterMinMs: 300, jitterMaxMs: 800 },
+  remote_get_status: {
+    configured: true,
+    bound: true,
+    connected: true,
+    accountId: "fh-remote-2291",
+    boundAt: "2025-11-10 14:22:31",
+    expiresAt: "2025-12-10 14:22:31",
+    qrSvg: "",
+    lastError: "",
+  },
+  remote_get_remote_config: { agentRole: "personal", agentName: "风合工作台", serverDomain: "api.fenghe.ai", enabled: true },
+  check_chrome_environment: {
+    chromeInstalled: true,
+    chromePath: "/Applications/Google Chrome.app",
+    extensionDetected: true,
+    extensionBundlePath: "/Applications/风合智能体平台.app/Contents/Resources/extension",
+    extensionExists: true,
+    downloadUrl: "https://www.google.com/chrome/",
+    hint: "首次使用请在 Chrome 中打开 chrome://extensions，开启开发者模式并「加载已解压的扩展程序」，选择上面的扩展目录。",
+  },
+  test_llm_connection: { ok: true, latencyMs: 412, message: "连接成功：可用", model: "deepseek-chat" },
+  office_check_env: {
+    ok: true,
+    data: {
+      ok: true,
+      components: { "python-docx": true, openpyxl: true, "python-pptx": true, pypdf: true },
+      installed: [],
+      failed: [],
+    },
+    raw: "",
+  },
+  list_plans: [
+    { id: "trial", name: "体验版", price: 0, days: 7, description: "7 天全功能体验" },
+    { id: "month", name: "月度版", price: 39, days: 30, description: "单人全功能" },
+    { id: "quarter", name: "季度版", price: 99, days: 90, description: "相当于 ¥33/月" },
+    { id: "year", name: "年度版", price: 299, days: 365, description: "相当于 ¥24.9/月" },
+  ],
+};
+
+export const DEMO_CHAT_MESSAGES = MESSAGES;
+
+let mockSessions: unknown[] = [];
+
+export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
+  switch (cmd) {
+    case "auth_login_local":
+      return SESSION as T;
+    case "save_settings":
+      Object.assign(SETTINGS, args?.settings ?? {});
+      return SETTINGS as T;
+    case "save_app_state_file":
+      return undefined as T;
+    case "get_session":
+      return SESSION as T;
+    case "clear_session":
+      return undefined as T;
+    case "list_workspace_files": {
+      if (args?.subpath) return [] as T;
+      return STORE.list_workspace_files as T;
+    }
+    case "read_workspace_file":
+      return STORE.read_workspace_file as T;
+    case "call_external_llm":
+      return {
+        content: "（浏览器预览模式）这里会显示模型回复。",
+        reasoning: "",
+        model: "deepseek-chat",
+        usage: {},
+        rawFinishReason: "stop",
+      } as T;
+    case "run_agent_turn":
+      return {
+        content: "（浏览器预览模式）Agent 在桌面应用中才会真正执行工具。",
+        reasoning: "",
+        toolCalls: [],
+        steps: 1,
+        cancelled: false,
+      } as T;
+    case "create_custom_skill":
+    case "import_skill_from_source":
+      return { skill: SKILLS[0], path: `${DEMO_ROOT}/skills/office-word/SKILL.md` } as T;
+    case "set_relay_rate_limit":
+      return args?.config as T;
+    case "dispatch_prompt_to_extension":
+      return `req-${Date.now().toString(36)}` as T;
+    case "ask_web_relay":
+      return (args?.providers as string[] ?? ["deepseek"]).map((prov, i) => ({
+        provider: prov,
+        content: `（浏览器预览模式）这是 ${prov} 的模拟回答，第 ${i + 1} 家。桌面应用中会通过网页中继获取真实回答。`,
+        error: "",
+        elapsedMs: 4200 + i * 800,
+      })) as T;
+    case "set_agent_workspace_dir":
+      return DEMO_ROOT as T;
+    case "open_workspace_path":
+    case "reveal_extension_folder":
+      return DEMO_ROOT as T;
+    case "export_report_file":
+      return `${DEMO_ROOT}/outputs/report.md` as T;
+    case "memo_list":
+      return [] as T;
+    case "memo_save":
+      return (args ?? {}).item as T;
+    case "memo_toggle_pin":
+      return [] as T;
+    case "task_list":
+      return [] as T;
+    case "intel_hot":
+      return [{ source: "头条热榜", updatedAt: "", entries: [{ title: "（浏览器预览：真实数据请在应用内查看）", url: "#", metric: "", extra: "" }], error: "" }] as T;
+    case "intel_github":
+      return { source: "GitHub Trending", updatedAt: "", entries: [], error: "" } as T;
+    case "intel_web_read":
+      return "（浏览器预览）" as T;
+    case "gh_sub_list":
+      return [] as T;
+    case "gh_sub_save":
+      return (args ?? {}).item as T;
+    case "gh_sub_check":
+      return { source: "", updatedAt: "", entries: [], error: "" } as T;
+    case "account_list":
+      return [] as T;
+    case "account_save":
+      return (args ?? {}).item as T;
+    case "account_fetch":
+      return { source: "", updatedAt: "", entries: [], error: "" } as T;
+    case "pipeline_templates":
+      return [
+        { id: "pl-toutiao", name: "头条爆款流水线", emoji: "📰", description: "出稿→审校→终稿", steps: [] },
+        { id: "pl-gzh", name: "公众号深度文流水线", emoji: "💬", description: "出稿→审校→终稿+发布包", steps: [] },
+        { id: "pl-cross", name: "一稿多发适配", emoji: "🔁", description: "母稿→头条版→公众号版", steps: [] },
+      ] as T;
+    case "pipeline_custom_list":
+      return [] as T;
+    case "pipeline_custom_save":
+      return (args ?? {}).item as T;
+    case "pipeline_runs":
+      return [] as T;
+    case "license_status":
+      return { activated: false, planId: "", expiry: "", trialDays: 30, trialLeft: 30, dailyLimit: 10, turnsToday: 0, turnsLeftToday: 10 } as T;
+    case "license_activate":
+      return { ok: true, planId: "", expiry: "" } as T;
+    case "license_keygen":
+      return "FH-DEMO-DEMO-DEMO-DEMO-DE" as T;
+    case "auth_register":
+    case "auth_login":
+      return { ok: true, phone: (args ?? {}).phone } as T;
+    case "auth_current":
+      return { phone: "", registeredAt: "" } as T;
+    case "auth_logout":
+      return undefined as T;
+    case "preview_tree":
+      return [] as T;
+    case "preview_read_raw":
+      return "" as T;
+    case "preview_list":
+      return [] as T;
+    case "preview_base_url":
+      return "http://127.0.0.1:19837" as T;
+    case "global_search":
+      return [] as T;
+    case "backup_export":
+      return "/tmp/风合备份_预览.json" as T;
+    case "backup_import":
+      return "（浏览器预览）已恢复" as T;
+    case "update_check":
+      return { current: "1.0.1", latest: "1.0.1", hasUpdate: false, note: "（浏览器预览）当前为最新版" } as T;
+    case "kb_list":
+      return [] as T;
+    case "kb_save":
+      return (args ?? {}).item as T;
+    case "kb_search":
+      return [] as T;
+    case "kb_toggle":
+      return [] as T;
+    case "agent_card_list":
+      return [
+        { id: "ag-doc-writer", name: "文书助理", emoji: "📄", description: "通知、方案、制度、周报等公文写作与排版", skills: ["office-word"], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "office", builtin: true, createdAt: "", updatedAt: "" },
+        { id: "ag-contract", name: "合同审查员", emoji: "⚖️", description: "读取合同，提取关键条款、识别风险点，输出审查报告", skills: ["contract-review"], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "office", builtin: true, createdAt: "", updatedAt: "" },
+        { id: "ag-coder", name: "开发工程师", emoji: "💻", description: "写脚本、建项目、调试报错、运行验证一条龙", skills: ["dev-agent"], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "devenv", builtin: true, createdAt: "", updatedAt: "" },
+        { id: "ag-toutiao", name: "头条运营专员", emoji: "📰", description: "头条图文全流程：选题→爆款标题→正文→发布素材包", skills: ["office-word"], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "office", builtin: true, createdAt: "", updatedAt: "" },
+        { id: "ag-gzh", name: "公众号运营专员", emoji: "💬", description: "公众号深度图文：选题→标题→长文→发布包", skills: ["office-word"], engine: "web", webProvider: "deepseek", systemExtra: "", workspace: "office", builtin: true, createdAt: "", updatedAt: "" },
+      ] as T;
+    case "agent_card_save":
+      return (args ?? {}).item as T;
+    case "schedule_list":
+      return [] as T;
+    case "schedule_save":
+      return (args ?? {}).item as T;
+    case "schedule_toggle":
+      return [] as T;
+    case "task_save":
+      return (args ?? {}).item as T;
+    case "office_tool":
+      return {
+        ok: true,
+        data: { ok: true, output: `${DEMO_ROOT}/outputs/fenghe-preview.docx`, bytes: 24188 },
+        raw: "",
+      } as T;
+    default:
+      break;
+  }
+  if (cmd in STORE) {
+    return structuredClone(STORE[cmd]) as T;
+  }
+  if (cmd === "load_app_state_file") {
+    return { sessions: mockSessions, activeSessionId: "", model: "" } as T;
+  }
+  throw new Error(`未实现的浏览器预览命令：${cmd}`);
+}

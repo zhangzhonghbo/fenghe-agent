@@ -1,0 +1,208 @@
+import { invoke } from "@tauri-apps/api/core";
+import { IN_TAURI, mockInvoke } from "./mock";
+
+// 统一错误处理：Tauri 命令返回的错误是字符串
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  // 非 Tauri 环境（浏览器预览）走演示数据层，方便视觉验收
+  if (!IN_TAURI) {
+    try {
+      return mockInvoke<T>(cmd, args);
+    } catch (e) {
+      throw new Error(e instanceof Error ? e.message : String(e));
+    }
+  }
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    const msg = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+    throw new Error(msg);
+  }
+}
+
+export const api = {
+  // 基础
+  about: () => call<import("./types").AboutInfo>("get_about"),
+  ping: () => call<string>("ping"),
+  openWorkspacePath: (path?: string) => call<string>("open_workspace_path", { path: path ?? null }),
+  checkChromeEnvironment: () => call<import("./types").ChromeEnv>("check_chrome_environment"),
+  revealExtensionFolder: () => call<string>("reveal_extension_folder"),
+  revealWorkspaceFile: (path: string) => call<string>("reveal_workspace_file", { path }),
+  memoList: () => call<import("./types").MemoItem[]>("memo_list"),
+  memoSave: (item: import("./types").MemoItem) => call<import("./types").MemoItem>("memo_save", { item }),
+  memoDelete: (id: string) => call<void>("memo_delete", { id }),
+  memoTogglePin: (id: string) => call<import("./types").MemoItem[]>("memo_toggle_pin", { id }),
+  taskList: () => call<import("./types").TaskItem[]>("task_list"),
+  taskSave: (item: import("./types").TaskItem) => call<import("./types").TaskItem>("task_save", { item }),
+  taskDelete: (id: string) => call<void>("task_delete", { id }),
+  agentCardList: () => call<import("./types").AgentCard[]>("agent_card_list"),
+  agentCardSave: (item: import("./types").AgentCard) => call<import("./types").AgentCard>("agent_card_save", { item }),
+  agentCardDelete: (id: string) => call<void>("agent_card_delete", { id }),
+  scheduleList: () => call<import("./types").ScheduleItem[]>("schedule_list"),
+  scheduleSave: (item: import("./types").ScheduleItem) => call<import("./types").ScheduleItem>("schedule_save", { item }),
+  scheduleDelete: (id: string) => call<void>("schedule_delete", { id }),
+  scheduleToggle: (id: string) => call<import("./types").ScheduleItem[]>("schedule_toggle", { id }),
+  kbList: () => call<import("./types").KbItem[]>("kb_list"),
+  kbSave: (item: import("./types").KbItem) => call<import("./types").KbItem>("kb_save", { item }),
+  kbDelete: (id: string) => call<void>("kb_delete", { id }),
+  kbToggle: (id: string) => call<import("./types").KbItem[]>("kb_toggle", { id }),
+  kbSearch: (query: string, topK?: number) => call<import("./types").KbHit[]>("kb_search", { query, topK }),
+  kbIngestFile: (path: string) => call<import("./types").KbItem>("kb_ingest_file", { path }),
+  kbCollectInternal: (memoIds?: string[], taskIds?: string[]) =>
+    call<number>("kb_collect_internal", { memoIds, taskIds }),
+  pipelineTemplates: () => call<import("./types").PipelineTemplate[]>("pipeline_templates"),
+  pipelineRuns: () => call<import("./types").PipelineRun[]>("pipeline_runs"),
+  pipelineRun: (templateId: string, input: string) => call<import("./types").PipelineRun>("pipeline_run", { templateId, input }),
+  pipelineRunDelete: (id: string) => call<void>("pipeline_run_delete", { id }),
+  intelHot: (sources?: string[]) => call<import("./types").FeedResult[]>("intel_hot", { sources }),
+  intelGithub: (lang?: string) => call<import("./types").FeedResult>("intel_github", { lang, since: "weekly" }),
+  intelWebRead: (url: string, maxChars?: number) => call<string>("intel_web_read", { url, maxChars }),
+  accountList: () => call<import("./types").WatchAccount[]>("account_list"),
+  accountSave: (item: import("./types").WatchAccount) => call<import("./types").WatchAccount>("account_save", { item }),
+  accountDelete: (id: string) => call<void>("account_delete", { id }),
+  accountFetch: (id: string) => call<import("./types").FeedResult>("account_fetch", { id }),
+  ghSubList: () => call<import("./types").GhSubscription[]>("gh_sub_list"),
+  ghSubSave: (item: import("./types").GhSubscription) => call<import("./types").GhSubscription>("gh_sub_save", { item }),
+  ghSubDelete: (id: string) => call<void>("gh_sub_delete", { id }),
+  ghSubCheck: (id: string, intoKb?: boolean) => call<import("./types").FeedResult>("gh_sub_check", { id, intoKb }),
+  relayHealth: () => call<import("./types").FeedEntry[]>("relay_health"),
+  connectionCenter: () =>
+    call<{
+      extensionConnected: boolean;
+      extensionAlive: boolean;
+      extensionVersion: string;
+      pingAgeSecs: number | null;
+      providers: { id: string; name: string; url: string; tabCount: number; ready: boolean; loggedIn: boolean | null; state: string }[];
+    }>("connection_center"),
+  pipelineCustomList: () => call<import("./types").PipelineTemplate[]>("pipeline_custom_list"),
+  pipelineCustomSave: (item: import("./types").PipelineTemplate) => call<import("./types").PipelineTemplate>("pipeline_custom_save", { item }),
+  pipelineCustomDelete: (id: string) => call<void>("pipeline_custom_delete", { id }),
+  scheduleRunNow: (id: string) => call<void>("schedule_run_now", { id }),
+  scheduleCancel: (id: string) => call<void>("schedule_cancel", { id }),
+  scheduleNextRun: (id: string) => call<string>("schedule_next_run", { id }),
+  globalSearch: (query: string) => call<import("./types").GlobalHit[]>("global_search", { query }),
+  backupExport: (targetDir?: string) => call<string>("backup_export", { targetDir }),
+  licenseStatus: () =>
+    call<{ activated: boolean; planId: string; expiry: string; trialDays: number; trialLeft: number; dailyLimit: number; turnsToday: number; turnsLeftToday: number }>("license_status"),
+  licenseActivate: (key: string) => call<{ ok: boolean; planId: string; expiry: string }>("license_activate", { key }),
+  licenseKeygen: (adminSecret: string, planIdx: number, expiry: string) => call<string>("license_keygen", { adminSecret, planIdx, expiry }),
+  authRegister: (phone: string, password: string) => call<{ ok: boolean; phone: string }>("auth_register", { phone, password }),
+  authLogin: (phone: string, password: string) => call<{ ok: boolean; phone: string }>("auth_login", { phone, password }),
+  authCurrent: () => call<{ phone: string; registeredAt: string }>("auth_current"),
+  authLogout: () => call<void>("auth_logout"),
+  previewList: () => call<{ name: string; relPath: string; size: number; modified: string }[]>("preview_list"),
+  previewTree: () => call<{ name: string; relPath: string; isDir: boolean; size: number; modified: string }[]>("preview_tree"),
+  previewReadRaw: (relPath: string) => call<string>("preview_read_raw", { relPath }),
+  previewBaseUrl: () => call<string>("preview_base_url"),
+  backupImport: (path: string) => call<string>("backup_import", { path }),
+  updateCheck: () => call<{ current: string; latest: string; hasUpdate: boolean; note?: string; downloadUrl?: string; notes?: string }>("update_check"),
+  launchChromeWithExtension: () => call<string>("launch_chrome_with_extension"),
+
+  // 设置
+  loadSettings: () => call<import("./types").Settings>("load_settings"),
+  saveSettings: (settings: import("./types").Settings) => call<import("./types").Settings>("save_settings", { settings }),
+  getAppPaths: () => call<import("./types").AppPaths>("get_app_paths"),
+  loadAppState: () => call<import("./types").AppStateData>("load_app_state_file"),
+  saveAppState: (data: import("./types").AppStateData) => call<void>("save_app_state_file", { data }),
+  exportReportFile: (content: string, filename: string) => call<string>("export_report_file", { content, filename }),
+  getSession: () => call<import("./types").AuthSession | null>("get_session"),
+  clearSession: () => call<void>("clear_session"),
+
+  // 工作区
+  workspaceInfo: () => call<import("./types").AgentWorkspaceInfo>("get_agent_workspace_info"),
+  listWorkspace: (subpath?: string) => call<import("./types").WorkspaceEntry[]>("list_workspace_files", { subpath: subpath ?? null }),
+  readWorkspaceFile: (path: string) => call<string>("read_workspace_file", { path }),
+  saveWorkspaceFile: (path: string, content: string) => call<import("./types").WorkspaceEntry>("save_workspace_file", { path, content }),
+  deleteWorkspaceFile: (path: string) => call<void>("delete_workspace_file", { path }),
+  setWorkspaceDir: (dir: string) => call<string>("set_agent_workspace_dir", { dir }),
+
+  // 技能
+  listSkills: () => call<import("./types").Skill[]>("list_skills"),
+  createSkill: (p: { name: string; displayName: string; description: string; keywords: string[]; promptContent: string }) =>
+    call<{ skill: import("./types").Skill; path: string }>("create_custom_skill", p),
+  deleteSkill: (name: string) => call<void>("delete_custom_skill", { name }),
+  importSkill: (source: string) => call<{ skill: import("./types").Skill; path: string }>("import_skill_from_source", { source }),
+  skillContent: (name: string) => call<string>("get_skill_content", { name }),
+
+  // 开发
+  inspectEnv: () => call<import("./types").DevEnvInfo>("inspect_env"),
+  scaffoldProject: (projectName: string, template?: string) => call<import("./types").DevProject>("scaffold_dev_project", { projectName, template: template ?? null }),
+  listProjects: () => call<import("./types").DevProject[]>("list_dev_projects"),
+  setupProjectEnv: (projectName: string) => call<{ success: boolean; log: string }>("setup_dev_project_env", { projectName }),
+  runProject: (projectName: string, command: string, timeoutSecs?: number, background?: boolean) =>
+    call<{ success: boolean; exitCode: number; stdout: string; stderr: string; timedOut: boolean }>("run_project", {
+      projectName,
+      command,
+      timeoutSecs: timeoutSecs ?? 30,
+      background: background ?? false,
+    }),
+  listProcesses: () => call<import("./types").DevProcessInfo[]>("list_dev_processes"),
+  killProcess: (pid: number) => call<void>("kill_dev_process", { pid }),
+
+  // 办公
+  officeTool: (p: { action: string; input?: string; output?: string; title?: string; sheet?: string; autoInstall?: boolean }) =>
+    call<import("./types").OfficeResult>("office_tool", {
+      action: p.action,
+      input: p.input ?? null,
+      output: p.output ?? null,
+      title: p.title ?? null,
+      sheet: p.sheet ?? null,
+      autoInstall: p.autoInstall ?? false,
+    }),
+  officeCheckEnv: (install?: boolean) => call<import("./types").OfficeResult>("office_check_env", { install: install ?? false }),
+
+  // 模型
+  chat: (messages: { role: string; content: string }[], model?: string) =>
+    call<{ content: string; reasoning: string; model: string; usage: Record<string, unknown>; rawFinishReason: string }>("call_external_llm", {
+      payload: { messages, model: model ?? null, sessionId: null },
+    }),
+  streamChat: (messages: { role: string; content: string }[], sessionId: string, model?: string) =>
+    call<void>("stream_external_llm", { payload: { messages, model: model ?? null, sessionId } }),
+  testLlm: () => call<import("./types").ConnectionTest>("test_llm_connection"),
+
+  // 账号
+  sendCode: (phone: string) => call<Record<string, unknown>>("auth_send_code", { phone }),
+  loginByPassword: (phone: string, password: string) => call<import("./types").AuthSession>("auth_login_by_password", { phone, password }),
+  loginByCode: (phone: string, code: string) => call<import("./types").AuthSession>("auth_login_by_code", { phone, code }),
+  loginLocal: (nickname?: string) => call<import("./types").AuthSession>("auth_login_local", { nickname: nickname ?? null }),
+  getMe: () => call<import("./types").UserProfile>("auth_get_me"),
+  verifySession: () => call<import("./types").AuthSession>("auth_verify_session"),
+
+  // 订阅
+  listPlans: () => call<import("./types").PlanInfo[]>("list_plans"),
+  createOrder: (planId: string) => call<Record<string, unknown>>("create_order", { planId }),
+  checkOrder: (orderNo: string) => call<Record<string, unknown>>("check_order", { orderNo }),
+
+  // 远程接入
+  remoteStatus: () => call<import("./types").RemoteLinkStatus>("remote_get_status"),
+  remoteConfig: () => call<import("./types").RemoteConfig>("remote_get_remote_config"),
+  setRemoteConfig: (config: import("./types").RemoteConfig) => call<import("./types").RemoteConfig>("remote_set_remote_config", { config }),
+  remoteQrcode: () => call<Record<string, unknown>>("remote_get_qrcode"),
+  remoteBind: (token: string, accountId: string, baseUrl?: string) =>
+    call<import("./types").RemoteLinkStatus>("remote_bind", { token, accountId, baseUrl: baseUrl ?? null }),
+  remoteUnbind: () => call<import("./types").RemoteLinkStatus>("remote_unbind"),
+  remoteConnect: () => call<import("./types").RemoteLinkStatus>("remote_connect"),
+  remoteSendReply: (message: string) => call<void>("remote_send_reply", { message }),
+
+  // 中继
+  extensionStatus: () => call<import("./types").ExtensionStatus>("get_extension_status"),
+  refreshTabs: () => call<void>("request_tabs_refresh"),
+  openAiTabs: (providers: string[]) => call<void>("open_ai_tabs_via_extension", { providers }),
+  dispatchPrompt: (prompt: string, targets: { provider: string; tabId?: number }[], newChat?: boolean) =>
+    call<string>("dispatch_prompt_to_extension", { prompt, targets, newChat: newChat ?? true, requestId: null }),
+  askWebRelay: (prompt: string, providers: string[], newChat?: boolean, timeoutSecs?: number) =>
+    call<import("./types").WebAnswer[]>("ask_web_relay", {
+      prompt,
+      providers,
+      newChat: newChat ?? true,
+      timeoutSecs: timeoutSecs ?? 180,
+    }),
+  setRateLimit: (config: import("./types").RelayRateLimit) => call<import("./types").RelayRateLimit>("set_relay_rate_limit", { config }),
+  getRateLimit: () => call<import("./types").RelayRateLimit>("get_relay_rate_limit"),
+
+  // Agent
+  runAgentTurn: (req: import("./types").AgentTurnRequest) => call<import("./types").AgentTurnResult>("run_agent_turn", { req }),
+  cancelAgentTurn: (sessionId?: string) => call<void>("cancel_agent_turn", { sessionId: sessionId ?? null }),
+  respondApproval: (approvalId: string, approved: boolean) => call<void>("respond_agent_approval", { approvalId, approved }),
+};
+
+export type Api = typeof api;
