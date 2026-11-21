@@ -66,6 +66,17 @@
     },
     "resources": {
       "../extension": "extension"
+    },
+    "windows": {
+      "wix": {
+        "codepage": "65001"
+      },
+      "nsis": {
+        "languages": [
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      }
     }
   },
   "plugins": {}
