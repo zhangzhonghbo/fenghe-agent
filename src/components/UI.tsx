@@ -247,7 +247,7 @@ export function OutputChips({ text }: { text: string }) {
               className="quick-chip"
               style={{ fontSize: 11, height: 24, borderRadius: "999px 0 0 999px" }}
               title="在访达中显示"
-              onClick={() => api.revealWorkspaceFile(f).catch(() => {})}
+              onClick={(e) => { e.stopPropagation(); api.revealWorkspaceFile(f).catch(() => {}); }}
             >
               📄 {f.split("/").pop()}
             </span>
@@ -256,7 +256,8 @@ export function OutputChips({ text }: { text: string }) {
                 className="quick-chip"
                 style={{ fontSize: 11, height: 24, borderRadius: "0 999px 999px 0", borderLeft: "none", color: "var(--accent)" }}
                 title="App 内预览"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   sessionStorage.setItem("fh-preview-target", f);
                   window.location.hash = "#/preview";
                 }}

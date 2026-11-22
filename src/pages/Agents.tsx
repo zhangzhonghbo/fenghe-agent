@@ -174,13 +174,16 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
                             className="quick-chip"
                             style={{ fontSize: 11, height: 22, color: isMemo ? "var(--accent)" : "var(--ok)" }}
                             title={isMemo ? "打开工作备忘" : "打开预览中心"}
-                            onClick={async () => {
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               if (isMemo) {
                                 // 跳转备忘页
                                 window.location.hash = "#/memo";
                                 sessionStorage.setItem("fh-memo-highlight", id);
                               } else {
-                                sessionStorage.setItem("fh-preview-target", label || id);
+                                // file: 格式 "file:outputs/x/y.md|y.md"——跳预览用完整路径（head 里）而非显示名（label）
+                                const path = head.slice("file:".length);
+                                sessionStorage.setItem("fh-preview-target", path || label || id);
                                 window.location.hash = "#/preview";
                               }
                             }}
