@@ -71,7 +71,14 @@ export default function PreviewCenter() {
     }
     if (VIDEO_EXT.some((e) => lower.endsWith(e))) {
       const enc = relPath.split("/").map(encodeURIComponent).join("/");
-      setCurrent({ path: `${base}/${enc}`, kind: "video" });
+      const url = `${base}/${enc}`;
+      try {
+        const head = await fetch(url, { method: "HEAD" });
+        if (head.status === 404) {
+          toast("error", `文件不存在：${relPath}（base=${base}）`);
+        }
+      } catch { /* 服务不可达由 iframe 兜底显示 */ }
+      setCurrent({ path: url, kind: "video" });
       setSrcText("");
     } else if (AUDIO_EXT.some((e) => lower.endsWith(e))) {
       const enc = relPath.split("/").map(encodeURIComponent).join("/");
