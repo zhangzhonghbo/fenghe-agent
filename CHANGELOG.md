@@ -6,6 +6,12 @@
 
 ## [1.0.1] - 2025-11-18
 
+### 🔧 构建链重大修复：前端重编译被静默跳过
+- 症状：视频/音频预览功能"在代码里但 App 里没有"
+- 根因：node_modules/.bin 下的 vite/tauri wrapper 脚本缺可执行位 → beforeBuildCommand 静默失败 → dist 停在旧版（12:03），tauri 仍打包旧前端
+- 修复：chmod +x 后手动 vite build 验证（kind:"video"/"audio" 进 bundle）→ 重打包部署
+- 教训：验证前端功能必须 grep dist bundle 里的特征串，不能只看 tsc 通过
+
 ### 🎬 数字人口播技能体（P1+P2）
 - P1：内置「数字人口播师」技能（skills/digital-human-broadcast）：选题→口播稿（240-280字/分钟+15秒钩子+首句胶囊）→分镜表→出片调度；口播稿/分镜双模板
 - P2：智能体新工具 make_video——调 SVF CLI 一条龙（TTS→质检→渲染→混音→封面），项目级缓存省额度，产物 renders/video-vertical.mp4
