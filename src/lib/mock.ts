@@ -456,6 +456,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return (args ?? {}).item as T;
     case "pipeline_runs":
       return [] as T;
+    case "make_video":
+      return "（浏览器预览模式：出片需在桌面 App 内使用，且已安装 SVF）" as T;
     case "prompt_optimize":
       return "（浏览器预览模式：优化功能需在桌面 App 内使用）" as T;
     case "license_status":

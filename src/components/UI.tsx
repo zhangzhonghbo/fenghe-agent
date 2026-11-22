@@ -226,7 +226,7 @@ function renderMarkdown(src: string): string {
 }
 
 /** 从 assistant 文本提取 outputs/ 产物引用，生成可点击 chip（访达定位） */
-const PREVIEWABLE = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf"];
+const PREVIEWABLE = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf", ".mp4"];
 
 export function OutputChips({ text }: { text: string }) {
   const files = useMemo(() => {

@@ -63,6 +63,7 @@ fn tool_protocol() -> &'static str {
 8. run_project {"projectName":"项目名","command":"运行命令","background":false} — 在项目目录运行命令
 9. office_tool {"action":"check-env|read-word|write-word|read-excel|write-excel|read-ppt|write-ppt|read-pdf","input":"...","output":"...","title":"...","sheet":"..."} — 办公文档处理
 10. create_skill {"name":"skill-name","displayName":"中文名","description":"...","keywords":["..."],"promptContent":"Markdown"} — 创建技能
+10b. make_video {"project":"outputs/口播/<slug>","brand":"<可选 brand.json 路径>"} — 数字人口播出片（SVF 一条龙：配音→渲染→混音→封面；项目须有 SVF 骨架 index.html；产物 renders/video-vertical.mp4）
 11. list_skills {} — 列出当前技能
 
 规则：
@@ -226,6 +227,47 @@ async fn execute_tool(app: &AppHandle, root: &std::path::Path, name: &str, args:
                     }
                 }
                 Err(e) => (format!("{e}"), false),
+            }
+        }
+        "make_video" => {
+            // 数字人口播出片：调 SVF CLI（~/.svf/bin/svf build --brand --project）
+            let project = s("project");
+            let brand = args.get("brand").and_then(|v| v.as_str()).map(String::from);
+            if project.trim().is_empty() {
+                ("缺少 project 参数（项目目录，须在 workspace 内，如 outputs/口播/demo）".to_string(), false)
+            } else {
+                match crate::sandbox::resolve_in_workspace(root, &project) {
+                    Ok(pdir) => {
+                        if !pdir.join("index.html").exists() {
+                            (format!("项目目录缺少 index.html（SVF 骨架未初始化）：{}", pdir.display()), false)
+                        } else {
+                            let svf_bin = std::env::var("HOME").map(|h| format!("{h}/.svf/bin/svf")).unwrap_or_else(|_| "/usr/local/bin/svf".into());
+                            if !std::path::Path::new(&svf_bin).exists() {
+                                ("出片软件未安装：请先安装 SVF（联系发放渠道或见数字人口播师技能说明）".to_string(), false)
+                            } else {
+                                let mut cmd = std::process::Command::new(&svf_bin);
+                                cmd.arg("build").arg("--project").arg(&pdir);
+                                if let Some(b) = &brand {
+                                    cmd.arg("--brand").arg(b);
+                                }
+                                match cmd.current_dir(&pdir).output() {
+                                    Ok(out) => {
+                                        let stderr = String::from_utf8_lossy(&out.stderr);
+                                        let stdout = String::from_utf8_lossy(&out.stdout);
+                                        let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+                                        if out.status.success() {
+                                            (format!("✅ 成片完成：{}/renders/video-vertical.mp4（封面 cover.png 同目录）。{}", pdir.display(), if tail.is_empty() { String::new() } else { format!("日志：{tail}") }), true)
+                                        } else {
+                                            (format!("出片失败（{}）：{}", out.status, if tail.is_empty() { stdout.chars().take(300).collect() } else { tail }), false)
+                                        }
+                                    }
+                                    Err(e) => (format!("无法启动出片程序: {e}"), false),
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => (format!("路径不合法: {e}"), false),
+                }
             }
         }
         "hot_topics" => {
@@ -473,6 +515,7 @@ fn risk_of_tool(name: &str, args: &Value) -> Risk {
         }
         "write_file" => Risk::Low,
         "memo_write" => Risk::Low,
+        "make_video" => Risk::Medium,
         "hot_topics" => Risk::Low,
         "gh_trending" => Risk::Low,
         "gh_sub_query" => Risk::Low,
@@ -491,6 +534,7 @@ fn describe_tool(name: &str, args: &Value) -> String {
         "run_shell" => format!("执行命令：{}", args.get("command").and_then(|v| v.as_str()).unwrap_or("")),
         "run_project" => format!("运行项目命令：{}", args.get("command").and_then(|v| v.as_str()).unwrap_or("")),
         "memo_write" => format!("写入工作备忘：{}", args.get("title").and_then(|v| v.as_str()).unwrap_or("（自动标题）")),
+        "make_video" => format!("数字人出片（SVF 一条龙）：{}", args.get("project").and_then(|v| v.as_str()).unwrap_or("")),
         "hot_topics" => "获取全网热榜（微博/知乎/头条/百度）".to_string(),
         "gh_trending" => "获取 GitHub 本周热门项目".to_string(),
         "gh_sub_query" => format!("GitHub 关键词查新兴项目：{}", args.get("keywords").and_then(|v| v.as_str()).unwrap_or("")),
