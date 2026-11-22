@@ -6,6 +6,12 @@
 
 ## [1.0.1] - 2025-11-18
 
+### 🎬 数字人口播技能体（P1+P2）
+- P1：内置「数字人口播师」技能（skills/digital-human-broadcast）：选题→口播稿（240-280字/分钟+15秒钩子+首句胶囊）→分镜表→出片调度；口播稿/分镜双模板
+- P2：智能体新工具 make_video——调 SVF CLI 一条龙（TTS→质检→渲染→混音→封面），项目级缓存省额度，产物 renders/video-vertical.mp4
+- 预览中心支持视频播放（mp4/webm/mov <video> 标签）+ 产物 chip 识别 mp4
+- 算力架构：本机编排 + 网页中继文案 + 云端免费出片（四层算力池，详见工作区规划书）
+
 ### 备忘清空 bug 根治
 - 金丝雀定位：重启不清空 → 运行中 UI 写盘路径抹数据（toggle_pin 无合并防御）
 - 修复：memo_save/delete/toggle_pin 三处统一 merge_from_disk（磁盘为真相源，双端条目保留）
