@@ -1110,7 +1110,14 @@ pub fn finish_task_track_by_session(app: &AppHandle, session_id: &str, content: 
         "done".to_string()
     };
     let summary: String = content.chars().take(120).collect();
-    let artifacts = crate::tasks::extract_artifacts(content);
+    // 只保留真实存在的文件（模型嘴炮"已写入"不算产物）
+    let artifacts: Vec<String> = crate::tasks::extract_artifacts(content)
+        .into_iter()
+        .filter(|rel| {
+            let p = crate::paths::workspace_root(None).join(rel);
+            p.is_file()
+        })
+        .collect();
     // 定位并更新
     let state = app.state::<crate::tasks::TaskStore>();
     let mut items = state.0.lock().unwrap();

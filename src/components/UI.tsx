@@ -229,6 +229,7 @@ function renderMarkdown(src: string): string {
 const PREVIEWABLE = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf", ".mp4"];
 
 export function OutputChips({ text }: { text: string }) {
+  const toast = useToast();
   const files = useMemo(() => {
     const set = new Set<string>();
     // 允许多级子目录（含中文目录名），如 outputs/口播/xxx/renders/video.mp4
@@ -256,8 +257,16 @@ export function OutputChips({ text }: { text: string }) {
                 className="quick-chip"
                 style={{ fontSize: 11, height: 24, borderRadius: "0 999px 999px 0", borderLeft: "none", color: "var(--accent)" }}
                 title="App 内预览"
-                onClick={(e) => {
+                onClick={async (e) => {
                   e.stopPropagation();
+                  // 先探测文件是否真实存在（模型嘴炮产物拦截）
+                  try {
+                    const res = await fetch(`${await api.previewBaseUrl()}/${f.split("/").map(encodeURIComponent).join("/")}`, { method: "HEAD" });
+                    if (res.status === 404) {
+                      toast("error", `该产物未实际生成（${f}）——模型宣称写入但文件不存在`);
+                      return;
+                    }
+                  } catch { /* 服务不可达则照常跳转，由预览页兜底 */ }
                   sessionStorage.setItem("fh-preview-target", f);
                   window.location.hash = "#/preview";
                 }}
