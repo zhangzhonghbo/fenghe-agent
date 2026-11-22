@@ -239,31 +239,27 @@ async fn execute_tool(app: &AppHandle, root: &std::path::Path, name: &str, args:
                 match crate::sandbox::resolve_in_workspace(root, &project) {
                     Ok(pdir) => {
                         if !pdir.join("index.html").exists() {
-                            (format!("项目目录缺少 index.html（SVF 骨架未初始化）：{}", pdir.display()), false)
-                        } else {
-                            let svf_bin = std::env::var("HOME").map(|h| format!("{h}/.svf/bin/svf")).unwrap_or_else(|_| "/usr/local/bin/svf".into());
-                            if !std::path::Path::new(&svf_bin).exists() {
-                                ("出片软件未安装：请先安装 SVF（联系发放渠道或见数字人口播师技能说明）".to_string(), false)
+                            // 自动初始化：从 SVF 模板整树拷贝骨架（macOS 用 ditto 保权限/扩展属性）
+                            let tmpl = std::env::var("HOME").map(|h| format!("{h}/.svf/templates")).unwrap_or_default();
+                            let tdir = std::path::PathBuf::from(&tmpl);
+                            if !tdir.join("index.html").exists() {
+                                ("SVF 模板未安装：重跑 SVF 安装器重建 ~/.svf/templates/ 后重试".to_string(), false)
                             } else {
-                                let mut cmd = std::process::Command::new(&svf_bin);
-                                cmd.arg("build").arg("--project").arg(&pdir);
-                                if let Some(b) = &brand {
-                                    cmd.arg("--brand").arg(b);
-                                }
-                                match cmd.current_dir(&pdir).output() {
-                                    Ok(out) => {
-                                        let stderr = String::from_utf8_lossy(&out.stderr);
-                                        let stdout = String::from_utf8_lossy(&out.stdout);
-                                        let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-                                        if out.status.success() {
-                                            (format!("✅ 成片完成：{}/renders/video-vertical.mp4（封面 cover.png 同目录）。{}", pdir.display(), if tail.is_empty() { String::new() } else { format!("日志：{tail}") }), true)
-                                        } else {
-                                            (format!("出片失败（{}）：{}", out.status, if tail.is_empty() { stdout.chars().take(300).collect() } else { tail }), false)
-                                        }
-                                    }
-                                    Err(e) => (format!("无法启动出片程序: {e}"), false),
+                                let create_ok = if cfg!(target_os = "macos") {
+                                    std::process::Command::new("ditto").arg(&tdir).arg(&pdir).status().map(|st| st.success()).unwrap_or(false)
+                                } else {
+                                    #[allow(unused_mut)]
+                                    let mut ok = copy_dir_recursive(&tdir, &pdir);
+                                    ok
+                                };
+                                if !create_ok {
+                                    (format!("初始化 SVF 骨架失败：{} → {}", tmpl, pdir.display()), false)
+                                } else {
+                                    make_video_build(&pdir, brand)
                                 }
                             }
+                        } else {
+                            make_video_build(&pdir, brand)
                         }
                     }
                     Err(e) => (format!("路径不合法: {e}"), false),
@@ -1147,6 +1143,54 @@ fn append_task_step(app: &AppHandle, session_id: &str, stage: &str, detail: &str
             std::fs::write(crate::tasks::task_file(), json).ok();
         }
     }
+}
+
+/// make_video 的 SVF build 执行段
+fn make_video_build(pdir: &std::path::Path, brand: Option<String>) -> (String, bool) {
+    let svf_bin = std::env::var("HOME")
+        .map(|h| format!("{h}/.svf/bin/svf"))
+        .unwrap_or_else(|_| "/usr/local/bin/svf".into());
+    if !std::path::Path::new(&svf_bin).exists() {
+        return ("出片软件未安装：请先安装 SVF（联系发放渠道或见数字人口播师技能说明）".to_string(), false);
+    }
+    let mut cmd = std::process::Command::new(&svf_bin);
+    cmd.arg("build").arg("--project").arg(pdir);
+    if let Some(b) = &brand {
+        cmd.arg("--brand").arg(b);
+    }
+    match cmd.current_dir(pdir).output() {
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+            if out.status.success() {
+                (format!("✅ 成片完成：{}/renders/video-vertical.mp4（封面 cover.png 同目录）。{}", pdir.display(), if tail.is_empty() { String::new() } else { format!("日志：{tail}") }), true)
+            } else {
+                (format!("出片失败（{}）：{}", out.status, if tail.is_empty() { stdout.chars().take(300).collect() } else { tail }), false)
+            }
+        }
+        Err(e) => (format!("无法启动出片程序: {e}"), false),
+    }
+}
+
+/// 递归拷贝目录（非 macOS 兜底）
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    use std::fs;
+    if src.is_dir() {
+        let _ = fs::create_dir_all(dst);
+        let Ok(rd) = fs::read_dir(src) else { return false };
+        for entry in rd {
+            let Ok(entry) = entry else { continue };
+            let from = entry.path();
+            let to = dst.join(entry.file_name());
+            if from.is_dir() {
+                if !copy_dir_recursive(&from, &to) { return false; }
+            } else if fs::copy(&from, &to).is_err() {
+                return false;
+            }
+        }
+    }
+    true
 }
 #[cfg(test)]
 mod task_track_tests {
