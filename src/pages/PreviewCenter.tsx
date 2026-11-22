@@ -103,9 +103,14 @@ export default function PreviewCenter() {
 
   // chip 跳转定位（树加载后）
   useEffect(() => {
-    const raw = sessionStorage.getItem("fh-preview-target");
+    let raw = sessionStorage.getItem("fh-preview-target");
     if (!raw || tree.length === 0) return;
     sessionStorage.removeItem("fh-preview-target");
+    // 防御：历史数据可能把多个产物 join 成一个字符串（空格分隔）——只取第一个可打开的
+    if (raw.includes(" outputs/") || raw.includes("\n")) {
+      const parts = raw.split(/\s+/).filter((x) => x.startsWith("outputs/"));
+      raw = parts[0] || raw;
+    }
     openFile(raw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.length]);
