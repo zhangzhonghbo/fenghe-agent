@@ -227,6 +227,20 @@ pub fn run() {
             shutdown: Mutex::new(None),
         })
         .setup(|app| {
+            // 注入常用工具链 PATH（Dock 启动的 App 不继承 shell 的 PATH，ffmpeg/node 等会"找不到"）
+            {
+                let extra = [
+                    "/opt/homebrew/bin",
+                    "/opt/homebrew/sbin",
+                    "/usr/local/bin",
+                ];
+                let cur = std::env::var("PATH").unwrap_or_default();
+                let missing: Vec<&str> = extra.iter().filter(|d| !cur.split(':').any(|x| x == **d)).cloned().collect();
+                if !missing.is_empty() {
+                    let new_path = format!("{}:{}", missing.join(":"), cur);
+                    std::env::set_var("PATH", &new_path);
+                }
+            }
             let handle = app.handle().clone();
             let settings_state = handle.state::<SettingsStore>();
             let settings = settings_state.0.lock().unwrap().clone();
