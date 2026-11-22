@@ -6,6 +6,14 @@
 
 ## [1.0.1] - 2025-11-18
 
+### 任务台产物链路收敛（三轮跳转修复收官）
+- chip 冒泡覆盖（卡片 onClick 抢跳）→ stopPropagation
+- 「📄 N 个产物」计数假按钮 → 转正可点（跳第一个可预览产物）
+- 多产物 join 字符串污染 target → 消费端消毒取首个
+- 预览 404 诊断 toast（video 分支 HEAD 探测带路径）
+- 定时任务 chip 用完整路径而非显示名
+- 状态：用户实测通过（产物定位 ok）
+
 ### 🔧 构建链重大修复：前端重编译被静默跳过
 - 症状：视频/音频预览功能"在代码里但 App 里没有"
 - 根因：node_modules/.bin 下的 vite/tauri wrapper 脚本缺可执行位 → beforeBuildCommand 静默失败 → dist 停在旧版（12:03），tauri 仍打包旧前端
