@@ -163,7 +163,10 @@ pub fn extract_artifacts(text: &str) -> Vec<String> {
         // 从 start 起逐字符（char 边界安全）扫描可属文件名的字符
         let mut end = start;
         for (off, c) in text[start..].char_indices() {
-            let is_name_char = c.is_alphanumeric() || "._-/".contains(c) || (c as u32) > 0x2E7F;
+            // 中文（CJK 统一表意 0x4E00-0x9FFF 及扩展）合法；但 CJK 标点（，。；："" 等 0x3000-0x303F / 0xFF00-0xFFEF）是分隔符
+            let cp = c as u32;
+            let is_cjk_idea = (0x4E00..=0x9FFF).contains(&cp) || (0x3400..=0x4DBF).contains(&cp);
+            let is_name_char = c.is_alphanumeric() || "._-/".contains(c) || is_cjk_idea;
             if is_name_char {
                 end = start + off + c.len_utf8();
             } else {

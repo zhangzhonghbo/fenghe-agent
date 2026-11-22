@@ -231,7 +231,8 @@ const PREVIEWABLE = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg
 export function OutputChips({ text }: { text: string }) {
   const files = useMemo(() => {
     const set = new Set<string>();
-    const re = /outputs\/[\w\u4e00-\u9fa5.-]+\.[A-Za-z0-9]{2,5}/g;
+    // 允许多级子目录（含中文目录名），如 outputs/口播/xxx/renders/video.mp4
+  const re = /outputs\/(?:[\w\u4e00-\u9fa5 .-]+\/)*[\w\u4e00-\u9fa5 .-]+\.[A-Za-z0-9]{2,5}/g;
     for (const m of text.matchAll(re)) set.add(m[0]);
     return [...set].slice(0, 8);
   }, [text]);
