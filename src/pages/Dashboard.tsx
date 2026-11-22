@@ -331,7 +331,21 @@ export default function Dashboard({ onNavigate }: { onNavigate: (r: RouteKey) =>
                 <div className="task-card-title">{t.title || "（未命名任务）"}</div>
                 <div className="task-card-sub">
                   {KIND_META[t.kind]?.icon} {KIND_META[t.kind]?.label} · {timeLabel(t.updatedAt)}
-                  {t.artifacts.length > 0 && <span className="task-artifact-count"> · 📄 {t.artifacts.length} 个产物</span>}
+                  {t.artifacts.length > 0 && (
+                    <span
+                      className="task-artifact-count"
+                      style={{ cursor: "pointer" }}
+                      title="点击预览第一个产物"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const first = t.artifacts.find((a) => /\.(html?|md|markdown|png|jpe?g|svg|gif|webp|pdf|mp4|webm|mov|mp3|wav|m4a|aiff)$/i.test(a)) || t.artifacts[0];
+                        sessionStorage.setItem("fh-preview-target", first);
+                        window.location.hash = "#/preview";
+                      }}
+                    >
+                      {" "}· 📄 {t.artifacts.length} 个产物
+                    </span>
+                  )}
                 </div>
                 {t.summary && <div className="task-summary">{t.summary.slice(0, 90)}</div>}
                 {t.artifacts.length > 0 && <OutputChips text={t.artifacts.join(" ")} />}
