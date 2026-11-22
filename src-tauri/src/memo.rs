@@ -49,6 +49,15 @@ fn load_from_disk() -> Vec<MemoItem> {
         .unwrap_or_default()
 }
 
+/// 把磁盘内容合并进内存 items（防内存旧快照覆盖：磁盘是真相源，双端条目都保留）
+fn merge_from_disk(items: &mut Vec<MemoItem>) {
+    for m in load_from_disk() {
+        if !items.iter().any(|x| x.id == m.id) {
+            items.push(m);
+        }
+    }
+}
+
 fn save_to_disk(items: &[MemoItem]) -> AppResult<()> {
     std::fs::create_dir_all(app_data_dir())?;
     std::fs::write(memo_file(), serde_json::to_string_pretty(items)?)?;
@@ -93,16 +102,7 @@ pub fn memo_save_inner(_app: &tauri::AppHandle, item: &serde_json::Value) -> App
 #[tauri::command]
 pub fn memo_save(state: State<'_, MemoStore>, item: MemoItem) -> AppResult<MemoItem> {
     let mut items = state.0.lock().unwrap();
-    // 防御：以磁盘为真相源合并，防止内存旧快照覆盖他人写入（如定时任务的 memo_write）
-    let disk = load_from_disk();
-    let mut seen: std::collections::HashSet<String> = disk.iter().map(|m| m.id.clone()).collect();
-    for m in disk {
-        if !items.iter().any(|x| x.id == m.id) {
-            items.push(m);
-        }
-        let _ = &mut seen;
-    }
-    items.retain(|m| seen.contains(&m.id) || true);
+    merge_from_disk(&mut items);
     let mut item = item;
     let ts = now();
     if item.id.is_empty() {
@@ -122,12 +122,7 @@ pub fn memo_save(state: State<'_, MemoStore>, item: MemoItem) -> AppResult<MemoI
 #[tauri::command]
 pub fn memo_delete(state: State<'_, MemoStore>, id: String) -> AppResult<()> {
     let mut items = state.0.lock().unwrap();
-    // 防御：合并磁盘后再删（避免内存旧快照把定时任务写入的备忘抹掉）
-    for m in load_from_disk() {
-        if !items.iter().any(|x| x.id == m.id) {
-            items.push(m);
-        }
-    }
+    merge_from_disk(&mut items);
     items.retain(|m| m.id != id);
     save_to_disk(&items)?;
     Ok(())
@@ -136,6 +131,8 @@ pub fn memo_delete(state: State<'_, MemoStore>, id: String) -> AppResult<()> {
 #[tauri::command]
 pub fn memo_toggle_pin(state: State<'_, MemoStore>, id: String) -> AppResult<Vec<MemoItem>> {
     let mut items = state.0.lock().unwrap();
+    // 防御：先合并磁盘（修复置顶操作抹掉其他来源写入的备忘）
+    merge_from_disk(&mut items);
     if let Some(m) = items.iter_mut().find(|m| m.id == id) {
         m.pinned = !m.pinned;
         m.updated_at = now();
