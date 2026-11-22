@@ -31,7 +31,7 @@ export default function PreviewCenter() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [base, setBase] = useState("http://127.0.0.1:19837");
-  const [current, setCurrent] = useState<{ path: string; kind: "render" | "src" | "binary" | "video" | "audio" } | null>(null);
+  const [current, setCurrent] = useState<{ path: string; kind: "render" | "src" | "binary" | "video" | "audio" | "svf" } | null>(null);
   const [srcText, setSrcText] = useState("");
 
   const load = async () => {
@@ -55,8 +55,20 @@ export default function PreviewCenter() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
   }, []);
 
+  // SVF 项目检测：项目根 index.html（同树存在 compositions/frames/）→ hyperframes Studio 预览
+  const isSvfProjectIndex = (relPath: string, tree: { relPath: string; isDir: boolean }[]) => {
+    if (!relPath.toLowerCase().endsWith("index.html")) return false;
+    const dir = relPath.slice(0, relPath.lastIndexOf("/"));
+    return tree.some((n) => n.relPath === `${dir}/compositions/frames` && n.isDir);
+  };
+
   async function openFile(relPath: string) {
     const lower = relPath.toLowerCase();
+    if (isSvfProjectIndex(relPath, tree)) {
+      setCurrent({ path: relPath, kind: "svf" });
+      setSrcText("");
+      return;
+    }
     if (VIDEO_EXT.some((e) => lower.endsWith(e))) {
       const enc = relPath.split("/").map(encodeURIComponent).join("/");
       setCurrent({ path: `${base}/${enc}`, kind: "video" });
@@ -228,6 +240,45 @@ export default function PreviewCenter() {
                 </button>
               </div>
               <video src={current.path} controls autoPlay style={{ flex: 1, width: "100%", background: "#000", minHeight: 0 }} />
+            </>
+          ) : current.kind === "svf" ? (
+            <>
+              <div className="pv-head">
+                <Eye size={13} />
+                <span className="pv-path">SVF 视频项目 · {current.path}</span>
+              </div>
+              <div className="empty" style={{ margin: "auto", maxWidth: 420 }}>
+                <div className="empty-title">🎬 视频项目（SVF）</div>
+                <div className="empty-desc" style={{ marginBottom: 12 }}>
+                  这是出片工程文件（帧模板+时间轴），不能当普通网页打开。两种看法：
+                </div>
+                <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+                  <button
+                    className="btn primary sm"
+                    onClick={() => {
+                      const dir = current.path.slice(0, current.path.lastIndexOf("/"));
+                      const projectName = dir.split("/").pop() || "";
+                      window.open(`http://127.0.0.1:19891/#project/${encodeURIComponent(projectName)}`, "_blank");
+                    }}
+                  >
+                    在 Studio 中实时预览
+                  </button>
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => {
+                      const dir = current.path.slice(0, current.path.lastIndexOf("/"));
+                      const mp4 = `${dir}/renders/video-vertical.mp4`;
+                      sessionStorage.setItem("fh-preview-target", mp4);
+                      openFile(mp4);
+                    }}
+                  >
+                    看成片（如已出片）
+                  </button>
+                </div>
+                <div className="empty-desc" style={{ marginTop: 10, fontSize: 11 }}>
+                  Studio 地址端口 19891（由出片管线启动）；成片在 renders/video-vertical.mp4
+                </div>
+              </div>
             </>
           ) : current.kind === "audio" ? (
             <>

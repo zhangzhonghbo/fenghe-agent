@@ -1164,7 +1164,16 @@ fn make_video_build(pdir: &std::path::Path, brand: Option<String>) -> (String, b
             let stdout = String::from_utf8_lossy(&out.stdout);
             let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
             if out.status.success() {
-                (format!("✅ 成片完成：{}/renders/video-vertical.mp4（封面 cover.png 同目录）。{}", pdir.display(), if tail.is_empty() { String::new() } else { format!("日志：{tail}") }), true)
+                // 出片成功后自动起 Studio 实时预览（后台，幂等——已有 server 则复用）
+                let _ = std::process::Command::new("hyperframes")
+                    .arg("preview")
+                    .arg("--background")
+                    .arg("--no-open")
+                    .arg(pdir)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                (format!("✅ 成片完成：{}/renders/video-vertical.mp4（封面 cover.png 同目录）。实时预览：http://localhost:19891/#project/{}（Studio 由管线自动启动）", pdir.display(), pdir.file_name().map(|x| x.to_string_lossy()).unwrap_or_default()), true)
             } else {
                 (format!("出片失败（{}）：{}", out.status, if tail.is_empty() { stdout.chars().take(300).collect() } else { tail }), false)
             }
