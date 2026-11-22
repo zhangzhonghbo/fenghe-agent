@@ -47,6 +47,14 @@ export default function PreviewCenter() {
     load();
   }, []);
 
+  // 自动刷新：智能体跑批时新文件会出现（30s 轻轮询 + 页面聚焦即刷）
+  useEffect(() => {
+    const t = setInterval(() => { load(); }, 30000);
+    const onVis = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+
   async function openFile(relPath: string) {
     const lower = relPath.toLowerCase();
     if (VIDEO_EXT.some((e) => lower.endsWith(e))) {
