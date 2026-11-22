@@ -13,6 +13,7 @@ interface TreeNode {
 
 const RENDERABLE = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf"];
 const VIDEO_EXT = [".mp4", ".webm", ".mov"];
+const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".aac", ".aiff", ".aif"];
 const TEXT_SRC = [".py", ".js", ".ts", ".json", ".txt", ".sh", ".css", ".toml", ".yaml", ".yml", ".csv", ".rs", ".go", ".sql", ".ini", ".cfg", ".log", ".xml"];
 
 function fmtSize(n: number) {
@@ -30,7 +31,7 @@ export default function PreviewCenter() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [base, setBase] = useState("http://127.0.0.1:19837");
-  const [current, setCurrent] = useState<{ path: string; kind: "render" | "src" | "binary" | "video" } | null>(null);
+  const [current, setCurrent] = useState<{ path: string; kind: "render" | "src" | "binary" | "video" | "audio" } | null>(null);
   const [srcText, setSrcText] = useState("");
 
   const load = async () => {
@@ -51,6 +52,10 @@ export default function PreviewCenter() {
     if (VIDEO_EXT.some((e) => lower.endsWith(e))) {
       const enc = relPath.split("/").map(encodeURIComponent).join("/");
       setCurrent({ path: `${base}/${enc}`, kind: "video" });
+      setSrcText("");
+    } else if (AUDIO_EXT.some((e) => lower.endsWith(e))) {
+      const enc = relPath.split("/").map(encodeURIComponent).join("/");
+      setCurrent({ path: `${base}/${enc}`, kind: "audio" });
       setSrcText("");
     } else if (RENDERABLE.some((e) => lower.endsWith(e))) {
       const enc = relPath.split("/").map(encodeURIComponent).join("/");
@@ -215,6 +220,16 @@ export default function PreviewCenter() {
                 </button>
               </div>
               <video src={current.path} controls autoPlay style={{ flex: 1, width: "100%", background: "#000", minHeight: 0 }} />
+            </>
+          ) : current.kind === "audio" ? (
+            <>
+              <div className="pv-head">
+                <FileText size={13} />
+                <span className="pv-path">音频 · {current.path}</span>
+              </div>
+              <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <audio src={current.path} controls style={{ width: "80%" }} />
+              </div>
             </>
           ) : current.kind === "src" ? (
             <>
