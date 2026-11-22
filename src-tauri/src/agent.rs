@@ -736,7 +736,28 @@ let cancel = Arc::new(AtomicBool::new(false));
     }
 
     if final_content.is_empty() {
-        final_content = "任务已执行完成，但未生成文本输出。".to_string();
+        // 兜底增强：本轮有成功工具调用时，汇总产物告知用户（而不是一句干巴巴的"无文本输出"）
+        let mut summary = String::from("✅ 任务已完成");
+        let mut ok_files: Vec<String> = Vec::new();
+        for r in &tool_records {
+            if r.status == "done" && (r.name == "write_file" || r.name == "make_video") {
+                let txt = &r.result_summary;
+                if let Some(path) = txt.split("已写入文件: ").nth(1).map(|x| x.trim().to_string()) {
+                    ok_files.push(path);
+                } else if r.name == "make_video" {
+                    ok_files.push(txt.chars().take(120).collect());
+                }
+            }
+        }
+        if !ok_files.is_empty() {
+            summary.push_str("，产物：");
+            summary.push_str(&ok_files.join("；"));
+        } else if !tool_records.is_empty() {
+            summary.push_str(&format!("（执行了 {} 个工具调用，无文本回复）", tool_records.len()));
+        } else {
+            summary.push_str("，但未生成文本输出。");
+        }
+        final_content = summary;
     }
     emit(&app, json!({"sessionId": req.session_id, "type": "done"}));
     finish_task_track(&app, &req, &final_content, "");
