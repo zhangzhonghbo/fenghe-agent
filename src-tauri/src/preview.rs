@@ -29,6 +29,30 @@ fn content_type_of(p: &Path) -> &'static str {
 }
 
 /// 路径安全解析：URL 路径 → 工作区内绝对路径；越界返回 None
+
+/// 从 HTTP 请求头解析 Range，返回 (start, end)（含端点）
+/// 纯函数便于回归测试：支持 bytes=N-M / bytes=N- / 非法值返回 None
+fn parse_range(req: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 { return None; }
+    req.lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+        .and_then(|l| l.split("bytes=").nth(1))
+        .and_then(|spec| {
+            let spec = spec.split(',').next().unwrap_or("").trim();
+            let mut it = spec.split('-');
+            let s = it.next().unwrap_or("").trim();
+            let e = it.next().unwrap_or("").trim();
+            let start: usize = s.parse().ok()?;
+            let end: usize = if e.is_empty() {
+                total - 1
+            } else {
+                e.parse().ok()?
+            };
+            if start >= total || end < start { return None; }  // 修复 end<start panic
+            Some((start, end.min(total - 1)))
+        })
+}
+
 fn resolve_safe(root: &Path, url_path: &str) -> Option<PathBuf> {
     let decoded = urldecode(url_path);
     let rel = decoded.trim_start_matches('/');
@@ -177,15 +201,31 @@ pub fn spawn_preview_server(root: PathBuf) {
                 }
                 match resolve_safe(&root, path_only) {
                     Some(file) => {
-                        let body = if file.extension().and_then(|e| e.to_str()).map(|e| e == "md" || e == "markdown").unwrap_or(false) {
+                        let is_md = file.extension().and_then(|e| e.to_str()).map(|e| e == "md" || e == "markdown").unwrap_or(false);
+                        let body = if is_md {
                             std::fs::read_to_string(&file).map(|t| md_to_html(&t)).unwrap_or_else(|_| "读取失败".into()).into_bytes()
                         } else {
                             std::fs::read(&file).unwrap_or_default()
                         };
                         let ct = content_type_of(&file);
-                        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n", body.len());
-                        let _ = sock.write_all(head.as_bytes()).await;
-                        let _ = sock.write_all(&body).await;
+                        let total = body.len();
+
+                        // HTTP Range 支持：视频/音频 seek 必需（否则播放器无法跳到末尾）
+                        let range_start = parse_range(&req, total);
+
+                        if let Some((start, end)) = range_start {
+                            let slice = &body[start..=end];
+                            let head = format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Type: {ct}\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                                slice.len()
+                            );
+                            let _ = sock.write_all(head.as_bytes()).await;
+                            let _ = sock.write_all(slice).await;
+                        } else {
+                            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+                            let _ = sock.write_all(head.as_bytes()).await;
+                            let _ = sock.write_all(&body).await;
+                        }
                     }
                     None => {
                         let body = "<h1>404</h1><p>文件不存在于工作区</p>";
@@ -332,4 +372,40 @@ pub fn preview_list(app: AppHandle) -> serde_json::Value {
     }
     files.sort_by(|a, b| b["relPath"].as_str().unwrap_or("").cmp(a["relPath"].as_str().unwrap_or("")));
     json!(files)
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::parse_range;
+
+    #[test]
+    fn test_range_open_ended() {
+        let req = "GET /v.mp4 HTTP/1.1\r\nRange: bytes=1000-\r\n";
+        assert_eq!(parse_range(req, 5000), Some((1000, 4999)));
+    }
+
+    #[test]
+    fn test_range_closed() {
+        let req = "GET /v.mp4 HTTP/1.1\r\nRange: bytes=100-200\r\n";
+        assert_eq!(parse_range(req, 5000), Some((100, 200)));
+    }
+
+    #[test]
+    fn test_range_clamps_to_total() {
+        let req = "Range: bytes=4900-999999";
+        assert_eq!(parse_range(req, 5000), Some((4900, 4999)));
+    }
+
+    #[test]
+    fn test_range_invalid_returns_none() {
+        assert_eq!(parse_range("Range: bytes=abc-100", 5000), None);
+        assert_eq!(parse_range("Range: bytes=100-50", 5000), None);   // end<start 不 panic
+        assert_eq!(parse_range("Range: bytes=5000-", 5000), None);    // 越界
+        assert_eq!(parse_range("GET / HTTP/1.1", 5000), None);        // 无 Range 头
+    }
+
+    #[test]
+    fn test_range_empty_file() {
+        assert_eq!(parse_range("Range: bytes=0-", 0), None);
+    }
 }
