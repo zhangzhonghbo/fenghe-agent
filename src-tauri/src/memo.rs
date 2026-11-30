@@ -49,13 +49,19 @@ fn load_from_disk() -> Vec<MemoItem> {
         .unwrap_or_default()
 }
 
-/// 把磁盘内容合并进内存 items（防内存旧快照覆盖：磁盘是真相源，双端条目都保留）
-fn merge_from_disk(items: &mut Vec<MemoItem>) {
-    for m in load_from_disk() {
-        if !items.iter().any(|x| x.id == m.id) {
-            items.push(m);
+/// 纯合并逻辑：把 disk 条目并入 memory（按 id 去重，磁盘条目补充内存缺失项）
+/// 提取为纯函数便于回归测试——这是备忘被清空 bug 的核心防御
+fn merge_items(memory: &mut Vec<MemoItem>, disk: Vec<MemoItem>) {
+    for m in disk {
+        if !memory.iter().any(|x| x.id == m.id) {
+            memory.push(m);
         }
     }
+}
+
+/// 把磁盘内容合并进内存 items（防内存旧快照覆盖：磁盘是真相源，双端条目都保留）
+fn merge_from_disk(items: &mut Vec<MemoItem>) {
+    merge_items(items, load_from_disk());
 }
 
 fn save_to_disk(items: &[MemoItem]) -> AppResult<()> {
@@ -141,4 +147,43 @@ pub fn memo_toggle_pin(state: State<'_, MemoStore>, id: String) -> AppResult<Vec
     items.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)));
     save_to_disk(&items)?;
     Ok(items.clone())
+}
+
+#[cfg(test)]
+mod memo_merge_tests {
+    use super::*;
+
+    fn memo(id: &str, title: &str) -> MemoItem {
+        MemoItem {
+            id: id.to_string(), title: title.to_string(), content: String::new(),
+            pinned: false, tags: vec![], source: String::new(),
+            created_at: String::new(), updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_disk_items_resurrect_when_memory_empty() {
+        // 核心回归：内存空快照不能抹掉磁盘已有备忘（用户“备忘消失”bug 的根因）
+        let mut memory = vec![];
+        let disk = vec![memo("m1", "重要备忘"), memo("m2", "另一条")];
+        merge_items(&mut memory, disk);
+        assert_eq!(memory.len(), 2);
+        assert_eq!(memory[0].title, "重要备忘");
+    }
+
+    #[test]
+    fn test_no_duplicate_ids() {
+        let mut memory = vec![memo("m1", "内存版")];
+        let disk = vec![memo("m1", "磁盘版"), memo("m2", "新增")];
+        merge_items(&mut memory, disk);
+        assert_eq!(memory.len(), 2, "相同 id 不重复插入");
+        assert_eq!(memory[0].title, "内存版", "内存已有条目不被磁盘覆盖");
+    }
+
+    #[test]
+    fn test_empty_disk_keeps_memory() {
+        let mut memory = vec![memo("m1", "新写的")];
+        merge_items(&mut memory, vec![]);
+        assert_eq!(memory.len(), 1);
+    }
 }

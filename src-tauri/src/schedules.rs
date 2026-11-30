@@ -447,3 +447,42 @@ async fn run_scheduled(app: AppHandle, item: ScheduleItem) {
         notify_system("定时任务失败", &format!("{}：{}", item.name, digest.chars().skip(2).take(60).collect::<String>()));
     }
 }
+
+#[cfg(test)]
+mod daily_due_tests {
+    use super::*;
+
+    fn item(time: &str) -> ScheduleItem {
+        let mut i = ScheduleItem::default();
+        i.daily_time = time.to_string();
+        i
+    }
+
+    fn t(h: u32, m: u32) -> chrono::NaiveTime {
+        chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn test_before_target_not_due() {
+        assert!(!daily_due(&item("08:00"), t(7, 59)));
+    }
+
+    #[test]
+    fn test_at_and_after_target_due() {
+        assert!(daily_due(&item("08:00"), t(8, 0)));
+        assert!(daily_due(&item("08:00"), t(15, 30)));
+    }
+
+    #[test]
+    fn test_invalid_time_not_due() {
+        assert!(!daily_due(&item("25:99"), t(23, 59)));
+        assert!(!daily_due(&item("bad"), t(8, 0)));
+        assert!(!daily_due(&item("8"), t(8, 0)));
+    }
+
+    #[test]
+    fn test_midnight_edge() {
+        assert!(daily_due(&item("00:00"), t(0, 0)));
+        assert!(!daily_due(&item("00:00"), t(23, 59)) == false); // 00:00 全天都 >=
+    }
+}

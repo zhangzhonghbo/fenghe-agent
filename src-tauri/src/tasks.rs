@@ -189,3 +189,46 @@ pub fn extract_artifacts(text: &str) -> Vec<String> {
 pub fn task_extract_artifacts(text: String) -> AppResult<Vec<String>> {
     Ok(extract_artifacts(&text))
 }
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::extract_artifacts;
+
+    #[test]
+    fn test_simple_path() {
+        let text = "已写入 outputs/report.md 完成";
+        assert_eq!(extract_artifacts(text), vec!["outputs/report.md"]);
+    }
+
+    #[test]
+    fn test_chinese_directory_and_subdirs() {
+        let text = "成片在 outputs/口播/laoban-10-books/renders/video-vertical.mp4 里";
+        assert_eq!(
+            extract_artifacts(text),
+            vec!["outputs/口播/laoban-10-books/renders/video-vertical.mp4"]
+        );
+    }
+
+    #[test]
+    fn test_cjk_punctuation_stops_path() {
+        // 中文标点必须截断路径（之前 CJK 标点被误当文件名字符）
+        let text = "outputs/，跑完会生成实体基线、JSON-LD、llms.txt、robots";
+        let arts = extract_artifacts(text);
+        // 中文标点「，」立即截断路径；"llms.txt" 前无 outputs/ 前缀，不应提取
+        assert!(arts.is_empty(), "中文标点后的垃圾不该混入，实际={:?}", arts);
+    }
+
+    #[test]
+    fn test_multiple_unique_paths() {
+        let text = "outputs/a.md 和 outputs/口播/b.mp4，还有 outputs/a.md 重复";
+        let arts = extract_artifacts(text);
+        assert_eq!(arts.len(), 2, "重复路径应去重");
+        assert!(arts.contains(&"outputs/a.md".to_string()));
+        assert!(arts.contains(&"outputs/口播/b.mp4".to_string()));
+    }
+
+    #[test]
+    fn test_no_artifacts() {
+        assert!(extract_artifacts("普通文本没有产物").is_empty());
+    }
+}
