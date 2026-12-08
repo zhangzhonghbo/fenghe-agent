@@ -9,7 +9,7 @@ import {
   Info,
   LayoutDashboard,
   Settings as SettingsIcon,
-  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye } from "lucide-react";
+  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, Clapperboard } from "lucide-react";
 import { AppProvider, useApp } from "./lib/store";
 import { onEvent } from "./lib/events";
 import { api } from "./lib/api";
@@ -24,6 +24,7 @@ import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import PipelinesPage from "./pages/Pipelines";
+import VideoStudioPage from "./pages/VideoStudio";
 import IntelPage from "./pages/Intel";
 import PreviewCenterPage from "./pages/PreviewCenter";
 import Skills from "./pages/Skills";
@@ -43,6 +44,7 @@ export type RouteKey =
   | "agents"
   | "knowledge"
   | "pipelines"
+  | "video"
   | "intel"
   | "preview"
   | "memo"
@@ -68,6 +70,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "workspace", label: "工作区", icon: <FolderOpen /> },
       { key: "agents", label: "智能体", icon: <Bot /> },
       { key: "knowledge", label: "知识库", icon: <BookOpen /> },
+      { key: "video", label: "做视频", icon: <Clapperboard /> },
       { key: "pipelines", label: "流水线", icon: <FlaskConical /> },
       { key: "intel", label: "情报中心", icon: <Radar /> },
       { key: "preview", label: "预览", icon: <Eye /> },
@@ -277,6 +280,7 @@ function Shell() {
         {route === "memo" && <MemoPage />}
         {route === "agents" && <AgentsPage onNavigate={navigate} />}
         {route === "knowledge" && <KnowledgePage />}
+        {route === "video" && <VideoStudioPage />}
         {route === "pipelines" && <PipelinesPage />}
         {route === "intel" && <IntelPage />}
         {route === "preview" && <PreviewCenterPage />}
