@@ -1,0 +1,9 @@
+# 项目级 cargo 镜像（国内加速，仅影响本项目；删除本文件即回退到官方源）
+[source.crates-io]
+replace-with = "rsproxy"
+
+[source.rsproxy]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true

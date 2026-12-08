@@ -206,7 +206,7 @@ pub fn run() {
         .manage(SettingsStore(Mutex::new(settings)))
         .manage(AuthStore(Mutex::new(auth)))
         .manage(AppStateStore(Mutex::new(app_state)))
-        .manage(preview::PreviewState::default())
+        .manage(memo::MemoStore(Mutex::new(memo::load_all())))
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
