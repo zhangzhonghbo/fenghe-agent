@@ -204,6 +204,16 @@ export const api = {
   runAgentTurn: (req: import("./types").AgentTurnRequest) => call<import("./types").AgentTurnResult>("run_agent_turn", { req }),
   cancelAgentTurn: (sessionId?: string) => call<void>("cancel_agent_turn", { sessionId: sessionId ?? null }),
   respondApproval: (approvalId: string, approved: boolean) => call<void>("respond_agent_approval", { approvalId, approved }),
+
+  // 视频创作向导
+  videoWizardCheckEnv: () => call<{
+    ok: boolean;
+    diskGb: number;
+    checks: { id: string; name: string; ok: boolean; hint: string }[];
+  }>("video_wizard_check_env"),
+  videoWizardStart: (config: Record<string, unknown>) =>
+    call<string>("video_wizard_start", { config }),
+  videoWizardCancel: () => call<void>("video_wizard_cancel"),
 };
 
 export type Api = typeof api;
