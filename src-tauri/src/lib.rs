@@ -9,7 +9,6 @@ mod kb;
 mod license;
 mod pipeline;
 mod preview;
-mod videostudio;
 mod devenv;
 mod error;
 mod llm;
@@ -210,7 +209,6 @@ pub fn run() {
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
-        .manage(videostudio::VideoJob::default())
         .manage(kb::KbStore(Mutex::new(kb::load_all())))
         .manage(pipeline::PipelineStore(Mutex::new(pipeline::load_all())))
         .manage(intel::IntelCache(Mutex::new(std::collections::HashMap::new())))
@@ -270,10 +268,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // 视频创作向导
-            videostudio::video_wizard_check_env,
-            videostudio::video_wizard_start,
-            videostudio::video_wizard_cancel,
             // 基础
             get_about,
             get_logs_dir,
