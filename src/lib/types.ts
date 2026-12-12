@@ -498,3 +498,16 @@ export interface AboutInfo {
   year: number;
   links: { label: string; url: string }[];
 }
+
+// ===== 回复助手 =====
+export type ReplyCandidate = {
+  tone: string;
+  text: string;
+};
+
+export type ReplyDraft = {
+  id: string;
+  incoming: string;
+  at: string;
+  candidates: ReplyCandidate[];
+};

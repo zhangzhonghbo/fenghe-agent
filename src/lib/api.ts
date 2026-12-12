@@ -205,6 +205,16 @@ export const api = {
   cancelAgentTurn: (sessionId?: string) => call<void>("cancel_agent_turn", { sessionId: sessionId ?? null }),
   respondApproval: (approvalId: string, approved: boolean) => call<void>("respond_agent_approval", { approvalId, approved }),
 
+  // 回复助手（只生成草稿，不自动发送）
+  replyAssistGenerate: (incoming: string, extraContext?: string) =>
+    call<import("./types").ReplyDraft>("reply_assist_generate", {
+      incoming,
+      extraContext: extraContext ?? null,
+    }),
+  replyAssistSave: (draft: import("./types").ReplyDraft) =>
+    call<import("./types").ReplyDraft[]>("reply_assist_save", { draft }),
+  replyAssistHistory: () => call<import("./types").ReplyDraft[]>("reply_assist_history"),
+  replyAssistClear: () => call<void>("reply_assist_clear"),
 };
 
 export type Api = typeof api;
