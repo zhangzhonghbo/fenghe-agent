@@ -57,6 +57,7 @@ export default function ContentFactory() {
   const [chEmail, setChEmail] = useState("");
   const [chPwd, setChPwd] = useState("");
   const [pack, setPack] = useState<{
+    projectId: string;
     videoPath: string; videoExists: boolean; coverPath: string | null;
     duration: number; sizeMb: number; titles: Record<string, string>;
     desc: string; topics: string; clipboardText: string;
@@ -506,8 +507,27 @@ export default function ContentFactory() {
               {/* 选成片 */}
               {!pack ? (
                 <>
-                  <div className="mb-2" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>
-                    选一条成片
+                  <div className="mb-2 flex items-center gap-2">
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>
+                      选一条成片（{projects.filter((p) => p.status === "ready").length} 条可用）
+                    </span>
+                    <button
+                      onClick={async () => {
+                        try {
+                          const r = await api.contentScanExisting();
+                          if (r.imported > 0) toast("ok", `导入 ${r.imported} 条已有成片`);
+                          else if (r.fixedStuck > 0) toast("ok", `修复 ${r.fixedStuck} 条状态异常的项目`);
+                          else toast("ok", "没有新成片可导入");
+                          load();
+                        } catch (e) {
+                          toast("error", e instanceof Error ? e.message : String(e));
+                        }
+                      }}
+                      className="flex items-center gap-1 rounded-lg"
+                      style={{ padding: "3px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}
+                    >
+                      <RefreshCw size={11} /> 扫描已有成片
+                    </button>
                   </div>
                   {projects.filter((p) => p.status === "ready").length === 0 ? (
                     <p className="py-12 text-center" style={{ fontSize: 12.5, color: "var(--faint)" }}>
@@ -522,7 +542,7 @@ export default function ContentFactory() {
                             setPackBusy(true);
                             try {
                               const r = await api.contentPublishPack(p.id);
-                              setPack(r);
+                              setPack({ ...r, projectId: p.id });
                             } catch (e) {
                               toast("error", e instanceof Error ? e.message : String(e));
                             } finally { setPackBusy(false); }
@@ -564,15 +584,16 @@ export default function ContentFactory() {
                     <div className="flex gap-2">
                       <button
                         onClick={async () => {
+                          setPackBusy(true);
                           try {
-                            const dir = await api.contentExportPack(pack.videoPath.split("/renders/")[0].split("/").pop() ?? "");
-                            toast("ok", `发布包已生成：${dir}`);
+                            const dir = await api.contentExportPack(pack.projectId);
+                            toast("ok", "发布包已生成，正在打开文件夹");
                             await api.contentRevealPath(dir);
                           } catch (e) {
-                            const msg = e instanceof Error ? e.message : String(e);
-                            toast("error", msg);
-                          }
+                            toast("error", e instanceof Error ? e.message : String(e));
+                          } finally { setPackBusy(false); }
                         }}
+                        disabled={packBusy}
                         className="flex items-center gap-1.5 rounded-lg"
                         style={{ padding: "6px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff" }}
                       >

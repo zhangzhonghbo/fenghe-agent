@@ -310,6 +310,8 @@ export const api = {
   contentProduce: (projectId: string) =>
     call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
   contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
+  contentScanExisting: () =>
+    call<{ imported: number; slugs: string[]; fixedStuck: number }>("content_scan_existing"),
   contentPublishPack: (projectId: string) =>
     call<{
       projectId: string; slug: string; title: string;

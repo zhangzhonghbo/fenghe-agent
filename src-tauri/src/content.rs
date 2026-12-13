@@ -917,3 +917,98 @@ mod pack_tests {
         assert!(sanitize(&"长".repeat(100)).chars().count() <= 40);
     }
 }
+
+// ==================== 扫描并导入已有成片 ====================
+
+/// 扫描 ~/FengheWorkspace/outputs/口播/ 下已有的成片，导入内容工厂
+/// 用于把手工/脚本做的历史成片纳入管理
+#[tauri::command]
+pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_json::Value> {
+    let root = home_workspace().join("outputs/口播");
+    if !root.exists() {
+        return Err(AppError::Message("找不到成片目录".into()));
+    }
+
+    let mut d = state.0.lock().unwrap();
+    let existing_slugs: Vec<String> = d.projects.iter().map(|p| p.slug.clone()).collect();
+    let mut imported: Vec<String> = Vec::new();
+
+    let rd = std::fs::read_dir(&root).map_err(|e| AppError::Message(format!("读取目录失败: {e}")))?;
+    for entry in rd.flatten() {
+        if !entry.path().is_dir() { continue; }
+        let slug = entry.file_name().to_string_lossy().to_string();
+        if existing_slugs.contains(&slug) { continue; }
+
+        let video = entry.path().join("renders/video-vertical.mp4");
+        if !video.exists() { continue; }
+
+        // 尝试从 script.md 或 brand.json 里读标题
+        let title = read_project_title(&entry.path()).unwrap_or_else(|| slug.clone());
+        let (dur, _) = probe_media(&video);
+
+        d.projects.push(ContentProject {
+            id: format!("cp-{}", uuid::Uuid::new_v4().simple()),
+            topic_id: String::new(),
+            slug: slug.clone(),
+            title,
+            lines: vec![],
+            frames: serde_json::json!([]),
+            video_path: video.to_string_lossy().to_string(),
+            duration: dur,
+            status: "ready".into(),
+            platforms: vec![],
+            created_at: now(),
+        });
+        imported.push(slug);
+    }
+
+    // 顺手修复卡在 producing 但没有产物的项目
+    let mut fixed = 0;
+    for p in d.projects.iter_mut() {
+        if p.status == "producing" && (p.video_path.is_empty() || !std::path::Path::new(&p.video_path).exists()) {
+            // 检查磁盘上是否有产物（可能出片成功但状态没回写）
+            let v = home_workspace().join("outputs/口播").join(&p.slug).join("renders/video-vertical.mp4");
+            if v.exists() {
+                p.status = "ready".into();
+                p.video_path = v.to_string_lossy().to_string();
+                let (dur, _) = probe_media(&v);
+                p.duration = dur;
+            } else {
+                p.status = "failed".into();
+            }
+            fixed += 1;
+        }
+    }
+
+    if !imported.is_empty() || fixed > 0 {
+        save_all(&d)?;
+    }
+
+    Ok(serde_json::json!({
+        "imported": imported.len(),
+        "slugs": imported,
+        "fixedStuck": fixed,
+    }))
+}
+
+/// 从项目目录推断标题
+fn read_project_title(dir: &std::path::Path) -> Option<String> {
+    // 优先 brand.json 的 name
+    if let Ok(txt) = std::fs::read_to_string(dir.join("brand.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+            if let Some(n) = v.get("name").and_then(|x| x.as_str()) {
+                if !n.trim().is_empty() { return Some(n.to_string()); }
+            }
+        }
+    }
+    // 其次 script.md 的第一行标题
+    if let Ok(txt) = std::fs::read_to_string(dir.join("script.md")) {
+        for line in txt.lines().take(5) {
+            let l = line.trim_start_matches('#').trim();
+            if !l.is_empty() && l.chars().count() > 3 {
+                return Some(l.chars().take(40).collect());
+            }
+        }
+    }
+    None
+}

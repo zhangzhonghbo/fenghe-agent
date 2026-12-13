@@ -311,6 +311,7 @@ pub fn run() {
             content::content_extract_topics,
             content::content_produce,
             content::content_export_json,
+            content::content_scan_existing,
             content::content_publish_pack,
             content::content_export_pack,
             content::content_reveal_path,
