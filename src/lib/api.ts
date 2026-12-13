@@ -252,6 +252,24 @@ export const api = {
     ),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
+
+  // 全自动回复（白名单）
+  wxSelect: (name: string) => call<{ ok: boolean; requested: string; activeChat: string }>("wx_select", { name }),
+  wxAutoStatus: () =>
+    call<{
+      running: boolean;
+      config: {
+        whitelist: string[]; intervalSecs: number; dailyLimit: number;
+        delayMinSecs: number; delayMaxSecs: number; dryRun: boolean;
+      };
+      logs: { at: string; chat: string; action: string; detail: string }[];
+    }>("wx_auto_status"),
+  wxAutoConfig: (config: {
+    whitelist: string[]; intervalSecs: number; dailyLimit: number;
+    delayMinSecs: number; delayMaxSecs: number; dryRun: boolean;
+  }) => call<{ ok: boolean }>("wx_auto_config", { config }),
+  wxAutoStart: () => call<{ ok: boolean; running: boolean }>("wx_auto_start"),
+  wxAutoStop: () => call<void>("wx_auto_stop"),
 };
 
 export type Api = typeof api;

@@ -211,6 +211,7 @@ pub fn run() {
         .manage(memo::MemoStore(Mutex::new(memo::load_all())))
         .manage(replyassist::ReplyStore::default())
         .manage(wechat::WxLock::default())
+        .manage(wechat::AutoState::default())
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
@@ -282,6 +283,11 @@ pub fn run() {
             wechat::wx_chats,
             wechat::wx_suggest,
             wechat::wx_send,
+            wechat::wx_auto_stop,
+            wechat::wx_auto_start,
+            wechat::wx_auto_config,
+            wechat::wx_auto_status,
+            wechat::wx_select,
             // 回复助手
             replyassist::reply_assist_generate,
             replyassist::reply_assist_save,

@@ -169,49 +169,347 @@ fn build_chat_context(current: &Value, max_msgs: usize) -> String {
 /// 基于当前聊天内容生成 3 条候选回复（不发送）
 #[tauri::command]
 pub async fn wx_suggest(
+    app: tauri::AppHandle,
     lock: tauri::State<'_, WxLock>,
-    settings_state: tauri::State<'_, crate::store::SettingsStore>,
-    kb_state: tauri::State<'_, crate::kb::KbStore>,
     extra_context: Option<String>,
 ) -> AppResult<Value> {
-    // 1) 读当前聊天
     let current = run_bridge(&lock, &["current".into()], 20)?;
-    let chat_title = current
-        .get("chatTitle")
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .to_string();
-    let context = build_chat_context(&current, 30);
+    let (chat_title, last_text, context, cands) = suggest_from_current(&app, &current, extra_context).await?;
+    Ok(serde_json::json!({
+        "chatTitle": chat_title,
+        "lastMessage": last_text,
+        "context": context,
+        "candidates": cands,
+    }))
+}
 
-    if context.trim().is_empty() {
-        return Err(AppError::Message(
-            "当前聊天还没有消息内容，请先在微信里打开一个有对话的聊天。".into(),
-        ));
+// ==================== 全自动（白名单）====================
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoConfig {
+    /// 白名单：只有这些联系人会被自动回复
+    pub whitelist: Vec<String>,
+    /// 轮询间隔（秒），最小 30
+    pub interval_secs: u64,
+    /// 单日最多自动回复条数（防封）
+    pub daily_limit: u32,
+    /// 回复前随机延迟下限（秒）
+    pub delay_min_secs: u64,
+    /// 回复前随机延迟上限（秒）
+    pub delay_max_secs: u64,
+    /// 演练模式：只生成不发送
+    pub dry_run: bool,
+}
+
+impl Default for AutoConfig {
+    fn default() -> Self {
+        Self {
+            whitelist: vec![],
+            interval_secs: 90,
+            daily_limit: 30,
+            delay_min_secs: 5,
+            delay_max_secs: 15,
+            dry_run: true,
+        }
     }
+}
 
-    // 2) 最后一条"对方说的话"作为待回复内容（跳过时间和媒体）
-    let last_text = current
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoLog {
+    pub at: String,
+    pub chat: String,
+    pub action: String,
+    pub detail: String,
+}
+
+pub struct AutoState {
+    pub running: Arc<AtomicBool>,
+    pub config: Mutex<AutoConfig>,
+    pub logs: Mutex<Vec<AutoLog>>,
+    pub sent_today: Mutex<(String, u32)>, // (日期, 已发条数)
+    pub last_seen: Mutex<std::collections::HashMap<String, String>>, // 联系人 -> 上次预览
+}
+
+impl Default for AutoState {
+    fn default() -> Self {
+        Self {
+            running: Arc::new(AtomicBool::new(false)),
+            config: Mutex::new(AutoConfig::default()),
+            logs: Mutex::new(Vec::new()),
+            sent_today: Mutex::new((String::new(), 0)),
+            last_seen: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn push_log(state: &AutoState, chat: &str, action: &str, detail: &str) {
+    let mut logs = state.logs.lock().unwrap();
+    logs.insert(0, AutoLog {
+        at: chrono::Local::now().format("%H:%M:%S").to_string(),
+        chat: chat.to_string(),
+        action: action.to_string(),
+        detail: detail.to_string(),
+    });
+    logs.truncate(200);
+}
+
+/// 切换会话
+#[tauri::command]
+pub fn wx_select(lock: tauri::State<'_, WxLock>, name: String) -> AppResult<Value> {
+    let stamp = chrono::Local::now().timestamp_micros();
+    let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
+    std::fs::write(&p, &name).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
+    let r = run_bridge(&lock, &["select".into(), p.to_string_lossy().to_string()], 20);
+    let _ = std::fs::remove_file(&p);
+    r
+}
+
+/// 读自动回复状态与日志
+#[tauri::command]
+pub fn wx_auto_status(state: tauri::State<'_, AutoState>) -> AppResult<Value> {
+    let cfg = state.config.lock().unwrap().clone();
+    let logs = state.logs.lock().unwrap().clone();
+    let sent = state.sent_today.lock().unwrap().clone();
+    Ok(serde_json::json!({
+        "running": state.running.load(Ordering::Relaxed),
+        "config": cfg,
+        "logs": logs,
+        "sentToday": 0u32,
+        "limitToday": 0u32,
+    }))
+}
+
+/// 保存配置
+#[tauri::command]
+pub fn wx_auto_config(state: tauri::State<'_, AutoState>, config: AutoConfig) -> AppResult<Value> {
+    let mut c = config;
+    c.interval_secs = c.interval_secs.max(30);
+    c.daily_limit = c.daily_limit.clamp(1, 100);
+    if c.delay_max_secs < c.delay_min_secs {
+        c.delay_max_secs = c.delay_min_secs;
+    }
+    *state.config.lock().unwrap() = c.clone();
+    Ok(serde_json::json!({ "ok": true, "config": c }))
+}
+
+/// 停止
+#[tauri::command]
+pub fn wx_auto_stop(state: tauri::State<'_, AutoState>) -> AppResult<()> {
+    state.running.store(false, Ordering::Relaxed);
+    push_log(&state, "-", "stop", "已手动停止自动回复");
+    Ok(())
+}
+
+/// 启动（后台循环）
+#[tauri::command]
+pub fn wx_auto_start(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AutoState>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    let cfg = state.config.lock().unwrap().clone();
+    if cfg.whitelist.iter().all(|w| w.trim().is_empty()) {
+        return Err(AppError::Message("请先在白名单里至少添加一个联系人，否则不会自动回复任何人".into()));
+    }
+    if state.running.load(Ordering::Relaxed) {
+        return Err(AppError::Message("自动回复已在运行".into()));
+    }
+    state.running.store(true, Ordering::Relaxed);
+    push_log(&state, "-", "start", "自动回复已启动");
+
+    let running = state.running.clone();
+
+    tauri::async_runtime::spawn(async move {
+        loop {
+            if !running.load(Ordering::Relaxed) { break; }
+
+            let app2 = app.clone();
+            // 每个 tick 重新拿 state（tauri 的 state 在 app 里）
+            let st = app2.state::<AutoState>();
+            let cfg = st.config.lock().unwrap().clone();
+
+            // 每日限额
+            {
+                let mut sent = st.sent_today.lock().unwrap();
+                if sent.0 != today() { *sent = (today(), 0); }
+                if sent.1 >= cfg.daily_limit {
+                    push_log(&st, "-", "pause", "已达今日上限，暂停自动回复");
+                    running.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+
+            // 拉会话列表
+            let lock = app2.state::<WxLock>();
+            let list = run_bridge(&lock, &["list".into()], 20);
+            match list {
+                Ok(v) => {
+                    let chats = v.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+                    for chat in chats {
+                        if !running.load(Ordering::Relaxed) { break; }
+                        let name = chat.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                        let preview = chat.get("preview").and_then(|p| p.as_str()).unwrap_or("").to_string();
+                        let unread = chat.get("unread").and_then(|u| u.as_str()).unwrap_or("").to_string();
+
+                        if name.is_empty() { continue; }
+                        let in_wl = cfg.whitelist.iter().any(|w| {
+                            let w = w.trim();
+                            !w.is_empty() && (name == w || name.contains(w))
+                        });
+                        if !in_wl { continue; }
+
+                        // 没有未读 → 跳过（避免重复回复）
+                        if unread.trim().is_empty() {
+                            continue;
+                        }
+                        // 预览没变化 → 跳过
+                        {
+                            let mut seen = st.last_seen.lock().unwrap();
+                            if seen.get(&name) == Some(&preview) { continue; }
+                            seen.insert(name.clone(), preview.clone());
+                        }
+                        if !running.load(Ordering::Relaxed) { break; }
+
+                        push_log(&st, &name, "detect", &format!("发现未读：{}", preview.chars().take(40).collect::<String>()));
+
+                        // 随机延迟（模拟真人）
+                        let dmin = cfg.delay_min_secs;
+                        let dmax = cfg.delay_max_secs.max(dmin);
+                        let delay = if dmax > dmin {
+                            dmin + (chrono::Local::now().timestamp() as u64 % (dmax - dmin + 1))
+                        } else { dmin };
+                        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                        if !running.load(Ordering::Relaxed) { break; }
+
+                        // 切到该会话
+                        let sel = {
+                            let stamp = chrono::Local::now().timestamp_micros();
+                            let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
+                            let _ = std::fs::write(&p, &name);
+                            let r = run_bridge(&lock, &["select".into(), p.to_string_lossy().to_string()], 20);
+                            let _ = std::fs::remove_file(&p);
+                            r
+                        };
+                        if sel.is_err() {
+                            push_log(&st, &name, "error", "切换会话失败，跳过");
+                            continue;
+                        }
+
+                        // 读消息
+                        let cur = match run_bridge(&lock, &["current".into()], 20) {
+                            Ok(v) => v,
+                            Err(e) => { push_log(&st, &name, "error", &format!("读取失败: {e}")); continue; }
+                        };
+
+                        // 语义校验：消息里应包含预览内容片段
+                        let msgs_text = cur.get("messages").and_then(|m| m.as_array())
+                            .map(|arr| arr.iter()
+                                .filter_map(|x| x.get("text").and_then(|t| t.as_str()))
+                                .collect::<Vec<_>>().join("
+"))
+                            .unwrap_or_default();
+                        let probe: String = preview.chars().take(12).collect();
+                        if !probe.is_empty() && !msgs_text.contains(&probe) {
+                            push_log(&st, &name, "skip", "会话内容与预览不符，跳过（防止回错人）");
+                            continue;
+                        }
+
+                        // 生成回复
+                        let reply = match generate_reply(&app2, &cur).await {
+                            Ok(r) => r,
+                            Err(e) => { push_log(&st, &name, "error", &format!("生成失败: {e}")); continue; }
+                        };
+                        let text = reply.candidates.first().map(|c| c.text.clone()).unwrap_or_default();
+                        if text.trim().is_empty() {
+                            push_log(&st, &name, "error", "生成内容为空，跳过");
+                            continue;
+                        }
+
+                        if cfg.dry_run {
+                            push_log(&st, &name, "dry", &format!("演练：{}", text.chars().take(60).collect::<String>()));
+                            continue;
+                        }
+
+                        // 发送
+                        match send_text(&lock, &text) {
+                            Ok(_) => {
+                                let mut sent = st.sent_today.lock().unwrap();
+                                sent.1 += 1;
+                                push_log(&st, &name, "sent", &format!("已回复：{}", text.chars().take(60).collect::<String>()));
+                            }
+                            Err(e) => push_log(&st, &name, "error", &format!("发送失败: {e}")),
+                        }
+
+                        // 每处理完一个，歇一会
+                        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    }
+                }
+                Err(e) => push_log(&st, "-", "error", &format!("拉取会话失败: {e}")),
+            }
+
+            let cfg2 = app.state::<AutoState>().config.lock().unwrap().clone();
+            tokio::time::sleep(std::time::Duration::from_secs(cfg2.interval_secs.max(30))).await;
+        }
+        let st2 = app.state::<AutoState>();
+        push_log(&st2, "-", "stop", "循环结束");
+    });
+
+    Ok(serde_json::json!({ "ok": true, "running": true }))
+}
+
+// ---------- 自动回复用的辅助函数 ----------
+
+#[derive(Clone, serde::Serialize)]
+pub struct SimpleReply {
+    pub candidates: Vec<crate::replyassist::ReplyCandidate>,
+    pub lastMessage: String,
+}
+
+/// 从 current 里取最后一条对方文本
+fn last_incoming(current: &Value) -> String {
+    current
         .get("messages")
         .and_then(|m| m.as_array())
         .and_then(|arr| {
             arr.iter().rev().find_map(|m| {
                 let kind = m.get("kind").and_then(|k| k.as_str()).unwrap_or("");
                 let t = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
-                if kind == "text" && !t.trim().is_empty() {
-                    Some(t.to_string())
-                } else {
-                    None
-                }
+                if kind == "text" && !t.trim().is_empty() { Some(t.to_string()) } else { None }
             })
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    // 3) 知识库检索
+/// 基于当前聊天内容 + 知识库生成候选（供 wx_suggest 与自动回复共用）
+pub async fn suggest_from_current(
+    app: &tauri::AppHandle,
+    current: &Value,
+    extra_context: Option<String>,
+) -> AppResult<(String, String, String, Vec<crate::replyassist::ReplyCandidate>)> {
+    use tauri::Manager;
+
+    let chat_title = current.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let context = build_chat_context(current, 30);
+    if context.trim().is_empty() {
+        return Err(AppError::Message("当前聊天还没有消息内容".into()));
+    }
+    let last_text = last_incoming(current);
+
+    let kb_state = app.state::<crate::kb::KbStore>();
     let items: Vec<crate::kb::KbItem> = kb_state.0.lock().unwrap().clone();
     let query = if last_text.is_empty() { context.clone() } else { last_text.clone() };
     let kb_block = crate::kb::build_context_block(&items, &query, 1400);
 
-    // 4) 组装提示词
     let kb_part = if kb_block.trim().is_empty() {
         "（知识库里没有匹配资料。这种情况一律不要编，按「我确认一下」处理。）".to_string()
     } else {
@@ -236,32 +534,36 @@ pub async fn wx_suggest(
 
     let user_content = format!(
         "聊天对象：{chat_title}\n\n【最近的对话】\n{context}\n\n【对方最后说的话】\n{last_text}{}",
-        extra_context
-            .as_ref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| format!("\n\n【老板补充的背景】\n{s}"))
-            .unwrap_or_default()
+        extra_context.as_ref().filter(|s| !s.trim().is_empty())
+            .map(|s| format!("\n\n【老板补充的背景】\n{s}")).unwrap_or_default()
     );
 
-    // 5) 调模型
+    let settings_state = app.state::<crate::store::SettingsStore>();
     let settings = settings_state.0.lock().unwrap().clone();
-    let outcome = crate::llm::complete(
-        &settings,
-        &[
-            crate::llm::LlmMessage::system(system),
-            crate::llm::LlmMessage::user(user_content),
-        ],
-        None,
-    )
-    .await?;
+    let outcome = crate::llm::complete(&settings, &[
+        crate::llm::LlmMessage::system(system),
+        crate::llm::LlmMessage::user(user_content),
+    ], None).await?;
 
-    // 6) 复用 replyassist 的解析器
-    let candidates = crate::replyassist::parse_candidates_pub(&outcome.content);
+    let cands = crate::replyassist::parse_candidates_pub(&outcome.content);
+    if cands.is_empty() {
+        return Err(AppError::Message("模型没有返回可用内容".into()));
+    }
+    Ok((chat_title, last_text, context, cands))
+}
 
-    Ok(serde_json::json!({
-        "chatTitle": chat_title,
-        "lastMessage": last_text,
-        "context": context,
-        "candidates": candidates,
-    }))
+/// 自动回复用：生成
+async fn generate_reply(app: &tauri::AppHandle, current: &Value) -> AppResult<SimpleReply> {
+    let (_title, last, _ctx, cands) = suggest_from_current(app, current, None).await?;
+    Ok(SimpleReply { candidates: cands, lastMessage: last })
+}
+
+/// 自动回复用：发送
+fn send_text(lock: &WxLock, text: &str) -> AppResult<Value> {
+    let stamp = chrono::Local::now().timestamp_micros();
+    let p = std::env::temp_dir().join(format!("wxsend_{stamp}.txt"));
+    std::fs::write(&p, text).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
+    let r = run_bridge(lock, &["send".into(), p.to_string_lossy().to_string()], 25);
+    let _ = std::fs::remove_file(&p);
+    r
 }
