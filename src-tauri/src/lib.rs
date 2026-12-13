@@ -10,6 +10,7 @@ mod license;
 mod pipeline;
 mod preview;
 mod replyassist;
+mod wechat;
 mod devenv;
 mod error;
 mod llm;
@@ -208,6 +209,7 @@ pub fn run() {
         .manage(AppStateStore(Mutex::new(app_state)))
         .manage(memo::MemoStore(Mutex::new(memo::load_all())))
         .manage(replyassist::ReplyStore::default())
+        .manage(wechat::WxLock::default())
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
@@ -270,6 +272,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // 微信桥接（半自动）
+            wechat::wx_status,
+            wechat::wx_current,
+            wechat::wx_chats,
+            wechat::wx_suggest,
+            wechat::wx_send,
             // 回复助手
             replyassist::reply_assist_generate,
             replyassist::reply_assist_save,

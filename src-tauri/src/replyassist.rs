@@ -101,6 +101,11 @@ fn build_system_prompt(scene: &str, kb_block: &str) -> String {
     )
 }
 
+/// 供其它模块复用的公开解析入口
+pub fn parse_candidates_pub(raw: &str) -> Vec<ReplyCandidate> {
+    parse_candidates(raw)
+}
+
 /// 解析模型输出中的三段
 fn parse_candidates(raw: &str) -> Vec<ReplyCandidate> {
     let tones = ["简洁", "详细", "安抚"];

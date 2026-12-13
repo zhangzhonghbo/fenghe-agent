@@ -215,6 +215,22 @@ export const api = {
     call<import("./types").ReplyDraft[]>("reply_assist_save", { draft }),
   replyAssistHistory: () => call<import("./types").ReplyDraft[]>("reply_assist_history"),
   replyAssistClear: () => call<void>("reply_assist_clear"),
+
+  // 微信桥接（半自动，只操作当前打开的聊天）
+  wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
+  wxCurrent: () =>
+    call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_current"),
+  wxChats: () =>
+    call<{ ok: boolean; chats: { name: string; preview: string; pinned: boolean; muted: boolean; unread: string }[] }>("wx_chats"),
+  wxSuggest: (extraContext?: string) =>
+    call<{
+      chatTitle: string;
+      lastMessage: string;
+      context: string;
+      candidates: { tone: string; text: string }[];
+    }>("wx_suggest", { extraContext: extraContext ?? null }),
+  wxSend: (text: string) =>
+    call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 };
 
 export type Api = typeof api;
