@@ -1,0 +1,702 @@
+//! 内容工厂：选题 → 口播稿 → 成片 → 发布 → 数据
+//!
+//! 核心差异：选题来自**真实客户提问**（微信对话），不是从热榜抄。
+//! 视频生产复用 ~/FengheWorkspace/video_factory.py（已在生产环境验证）。
+
+use crate::error::{AppError, AppResult};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use tauri::State;
+
+fn now() -> String {
+    chrono::Local::now().to_rfc3339()
+}
+
+fn store_file() -> std::path::PathBuf {
+    crate::paths::app_data_dir().join("content.json")
+}
+
+// ==================== 数据模型 ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Topic {
+    pub id: String,
+    /// 选题标题（一句话）
+    pub title: String,
+    /// 来源：customer（客户提问）/ hot（热榜）/ manual（手动）
+    pub source: String,
+    /// 客户问了几次（决定优先级，热榜/手动为 0）
+    pub frequency: u32,
+    /// 客户原话或热点描述
+    pub detail: String,
+    /// new | scripted | producing | produced | published
+    pub status: String,
+    /// 关联的项目目录名（出片后填）
+    pub slug: String,
+    /// 成片路径
+    pub video_path: String,
+    /// 已发布平台
+    pub platforms: Vec<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentProject {
+    pub id: String,
+    pub topic_id: String,
+    pub slug: String,
+    pub title: String,
+    /// 4 段口播稿
+    pub lines: Vec<String>,
+    /// 4 帧 × 4 卡：head / sub / cards[[name,desc]] / note
+    pub frames: serde_json::Value,
+    pub video_path: String,
+    pub duration: f64,
+    /// ready | producing | failed
+    pub status: String,
+    pub platforms: Vec<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentStoreData {
+    pub topics: Vec<Topic>,
+    pub projects: Vec<ContentProject>,
+}
+
+pub struct ContentStore(pub Mutex<ContentStoreData>);
+
+impl Default for ContentStore {
+    fn default() -> Self {
+        Self(Mutex::new(ContentStoreData::default()))
+    }
+}
+
+pub fn load_all() -> ContentStoreData {
+    std::fs::read_to_string(store_file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_all(d: &ContentStoreData) -> AppResult<()> {
+    std::fs::create_dir_all(crate::paths::app_data_dir())?;
+    std::fs::write(store_file(), serde_json::to_string_pretty(d)?)?;
+    Ok(())
+}
+
+// ==================== 选题池 ====================
+
+#[tauri::command]
+pub fn content_topics(state: State<'_, ContentStore>) -> AppResult<Vec<Topic>> {
+    Ok(state.0.lock().unwrap().topics.clone())
+}
+
+#[tauri::command]
+pub fn content_topic_save(state: State<'_, ContentStore>, topic: Topic) -> AppResult<Vec<Topic>> {
+    let mut d = state.0.lock().unwrap();
+    let mut t = topic;
+    if t.title.trim().is_empty() {
+        return Err(AppError::Message("选题标题不能为空".into()));
+    }
+    if t.id.trim().is_empty() {
+        t.id = format!("tp-{}", uuid::Uuid::new_v4().simple());
+        t.created_at = now();
+        if t.status.is_empty() { t.status = "new".into(); }
+        if t.source.is_empty() { t.source = "manual".into(); }
+        d.topics.insert(0, t);
+    } else if let Some(pos) = d.topics.iter().position(|x| x.id == t.id) {
+        d.topics[pos] = t;
+    }
+    save_all(&d)?;
+    Ok(d.topics.clone())
+}
+
+#[tauri::command]
+pub fn content_topic_delete(state: State<'_, ContentStore>, id: String) -> AppResult<Vec<Topic>> {
+    let mut d = state.0.lock().unwrap();
+    d.topics.retain(|x| x.id != id);
+    save_all(&d)?;
+    Ok(d.topics.clone())
+}
+
+// ==================== 成片项目 ====================
+
+#[tauri::command]
+pub fn content_projects(state: State<'_, ContentStore>) -> AppResult<Vec<ContentProject>> {
+    Ok(state.0.lock().unwrap().projects.clone())
+}
+
+#[tauri::command]
+pub fn content_project_save(
+    state: State<'_, ContentStore>,
+    project: ContentProject,
+) -> AppResult<Vec<ContentProject>> {
+    let mut d = state.0.lock().unwrap();
+    let mut p = project;
+    if p.id.trim().is_empty() {
+        p.id = format!("cp-{}", uuid::Uuid::new_v4().simple());
+        p.created_at = now();
+        if p.status.is_empty() { p.status = "ready".into(); }
+        d.projects.insert(0, p);
+    } else if let Some(pos) = d.projects.iter().position(|x| x.id == p.id) {
+        d.projects[pos] = p;
+    }
+    save_all(&d)?;
+    Ok(d.projects.clone())
+}
+
+#[tauri::command]
+pub fn content_project_delete(state: State<'_, ContentStore>, id: String) -> AppResult<Vec<ContentProject>> {
+    let mut d = state.0.lock().unwrap();
+    d.projects.retain(|x| x.id != id);
+    save_all(&d)?;
+    Ok(d.projects.clone())
+}
+
+// ==================== 导出 JSON（给高级客户手工改）====================
+
+#[tauri::command]
+pub fn content_export_json(state: State<'_, ContentStore>, projectId: String) -> AppResult<String> {
+    let d = state.0.lock().unwrap();
+    let p = d
+        .projects
+        .iter()
+        .find(|x| x.id == projectId)
+        .ok_or_else(|| AppError::Message("找不到这个项目".into()))?;
+
+    let frames: Vec<serde_json::Value> = p
+        .frames
+        .as_array()
+        .map(|a| a.clone())
+        .unwrap_or_default();
+
+    let cfg = serde_json::json!({
+        "slug": p.slug,
+        "title": p.title,
+        "lines": p.lines,
+        "cover": [
+            p.title.chars().take(8).collect::<String>(),
+            p.lines.first().map(|l| l.chars().take(10).collect::<String>()).unwrap_or_default(),
+            "内容工厂",
+            "时位势人",
+            "先观天",
+            "看清局势再动手"
+        ],
+        "end_sub": p.lines.last().map(|l| l.chars().take(20).collect::<String>()).unwrap_or_default(),
+        "frames": frames,
+    });
+
+    let out_dir = home_workspace().join("video_template");
+    std::fs::create_dir_all(&out_dir)?;
+    let path = out_dir.join(format!("{}.json", p.slug.replace('/', "-")));
+    std::fs::write(&path, serde_json::to_string_pretty(&cfg)?)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+// ==================== 辅助 ====================
+
+fn home_workspace() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+        .join("FengheWorkspace")
+}
+
+// ==================== 测试 ====================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_topic_defaults() {
+        let t = Topic::default();
+        assert!(t.status.is_empty());
+        assert!(t.platforms.is_empty());
+    }
+
+    #[test]
+    fn test_serialize_roundtrip() {
+        let d = ContentStoreData {
+            topics: vec![Topic {
+                id: "tp-1".into(),
+                title: "账上没钱怎么办".into(),
+                source: "customer".into(),
+                frequency: 5,
+                ..Default::default()
+            }],
+            projects: vec![],
+        };
+        let s = serde_json::to_string(&d).unwrap();
+        let back: ContentStoreData = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.topics.len(), 1);
+        assert_eq!(back.topics[0].frequency, 5);
+    }
+}
+
+// ==================== 从微信提取选题（核心差异化）====================
+
+/// 从近 30 天的微信会话里提取客户高频问题，转成选题
+/// chatNames 为空则只读当前打开的会话
+#[tauri::command]
+pub async fn content_extract_topics(
+    app: tauri::AppHandle,
+    new_only: Option<bool>,
+) -> AppResult<serde_json::Value> {
+    use tauri::Manager;
+
+    let content_state = app.state::<ContentStore>();
+    let existing_titles: Vec<String> = {
+        let d = content_state.0.lock().unwrap();
+        d.topics.iter().map(|t| t.title.clone()).collect()
+    };
+
+    // 1) 读当前会话的消息（避遍历全部会话：太慢且会打扰用户）
+    let lock = app.state::<crate::wechat::WxLock>();
+    let lock_arc = lock.0.clone();
+    let cur = tauri::async_runtime::spawn_blocking(move || {
+        crate::wechat::run_bridge_public(&lock_arc, &["current".into()], 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("读取失败: {e}")))??;
+
+    let chat_title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("当前会话").to_string();
+    let mut texts: Vec<String> = Vec::new();
+    if let Some(msgs) = cur.get("messages").and_then(|m| m.as_array()) {
+        for m in msgs {
+            let kind = m.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+            let t = m.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+            if kind == "text" && t.chars().count() >= 4 && !t.starts_with('[') {
+                texts.push(t.to_string());
+            }
+        }
+    }
+
+    if texts.is_empty() {
+        return Err(AppError::Message(
+            "当前会话没有可用的文字消息。请先在微信里点开一个有客户咨询的对话，再来提取。".into(),
+        ));
+    }
+
+    // 2) 交给模型归纳成选题
+    let joined = texts.join("\n");
+    let existing_hint = if existing_titles.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n已经做过的选题（不要重复）：\n{}", existing_titles.join("\n"))
+    };
+
+    let system = format!(
+        "你是内容选题分析师。下面是老板和客户在微信上的真实对话。\n\
+         任务：从中提炼出**客户真正困惑的问题**，变成可以直接做短视频的选题。\n\n\
+         要求：\n\
+         1. 每个选题必须对应客户真实说过的困惑，不要编造\n\
+         2. 标题要具体、有痛点，不要空泛（「现金流管理」是差的，「账上没钱先别借钱」是好的）\n\
+         3. 按出现频率和痛点强度排序，最多 6 个\n\
+         4. 每个选题给出：标题（≤14字）、客户原话摘要（≤30字）、强度（1-5）\n\
+         {existing_hint}\n\n\
+         输出严格的 JSON 数组，不要任何其他文字：\n\
+         [{{\"title\":\"...\",\"detail\":\"...\",\"strength\":4}}]"
+    );
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(
+        &settings,
+        &[
+            crate::llm::LlmMessage::system(system),
+            crate::llm::LlmMessage::user(format!("会话：{chat_title}\n\n对话内容：\n{joined}")),
+        ],
+        None,
+    )
+    .await?;
+
+    // 3) 解析 JSON（容错：截取第一个 [ 到最后一个 ]）
+    let raw = outcome.content;
+    let parsed = extract_json_array(&raw);
+
+    let mut created = Vec::new();
+    {
+        let mut d = content_state.0.lock().unwrap();
+        for item in parsed {
+            let title = item.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+            if title.is_empty() { continue; }
+            if title.chars().count() > 30 { continue; }
+            // 去重（标题高度相似就跳过）
+            if d.topics.iter().any(|t| similar_title(&t.title, &title)) { continue; }
+            let strength = item.get("strength").and_then(|s| s.as_u64()).unwrap_or(3) as u32;
+            let t = Topic {
+                id: format!("tp-{}", uuid::Uuid::new_v4().simple()),
+                title: title.clone(),
+                source: "customer".into(),
+                frequency: strength,
+                detail: item.get("detail").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                status: "new".into(),
+                created_at: now(),
+                ..Default::default()
+            };
+            d.topics.insert(0, t);
+            created.push(title);
+        }
+        if !created.is_empty() { save_all(&d)?; }
+    }
+
+    Ok(serde_json::json!({
+        "chatTitle": chat_title,
+        "messageCount": texts.len(),
+        "created": created.len(),
+        "titles": created,
+    }))
+}
+
+/// 从模型输出里尽量抠出 JSON 数组
+fn extract_json_array(s: &str) -> Vec<serde_json::Value> {
+    if let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(s.trim()) {
+        return v;
+    }
+    if let (Some(a), Some(b)) = (s.find('['), s.rfind(']')) {
+        if b > a {
+            if let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&s[a..=b]) {
+                return v;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// 标题相似判断：共同前缀 ≥ 4 字，或短标题被长标题包含
+fn similar_title(a: &str, b: &str) -> bool {
+    let a: String = a.chars().filter(|c| !c.is_whitespace()).collect();
+    let b: String = b.chars().filter(|c| !c.is_whitespace()).collect();
+    if a.is_empty() || b.is_empty() { return false; }
+    if a == b { return true; }
+    // 共同前缀
+    let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    if common >= 4 { return true; }
+    // 包含关系（短的要够长才判重，避免「钱」这种单字误判）
+    let (short, long) = if a.chars().count() <= b.chars().count() { (&a, &b) } else { (&b, &a) };
+    short.chars().count() >= 5 && long.contains(short.as_str())
+}
+
+#[cfg(test)]
+mod extract_tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_json_plain() {
+        let v = extract_json_array(r#"[{"title":"a"},{"title":"b"}]"#);
+        assert_eq!(v.len(), 2);
+    }
+
+    #[test]
+    fn test_extract_json_with_noise() {
+        let v = extract_json_array("好的，这是结果：\n[{\"title\":\"x\"}]\n希望有帮助");
+        assert_eq!(v.len(), 1);
+    }
+
+    #[test]
+    fn test_extract_json_invalid() {
+        assert!(extract_json_array("没有数组").is_empty());
+    }
+
+    #[test]
+    fn test_similar_title() {
+        assert!(similar_title("账上没钱先别借钱", "账上没钱怎么办"));
+        assert!(!similar_title("账上没钱", "年度目标怎么定"));
+    }
+}
+
+// ==================== 出片（调 video_factory.py）====================
+
+/// 生成完整项目配置（口播稿 + 16卡），供出片使用
+fn build_project_config(p: &ContentProject) -> serde_json::Value {
+    let frames: Vec<serde_json::Value> = p.frames.as_array().cloned().unwrap_or_default();
+    let cover_main: String = p.lines.first().and_then(|l| l.split(['。', '，', '！', '？']).next()).unwrap_or("").chars().take(8).collect();
+    let cover_sub: String = p.lines.first()
+        .and_then(|l| l.split(['。', '，', '！', '？']).nth(1))
+        .unwrap_or("").chars().take(10).collect();
+
+    serde_json::json!({
+        "slug": p.slug,
+        "title": p.title,
+        "force": true,
+        "lines": p.lines,
+        "cover": [cover_main, cover_sub, "内容工厂", "时位势人", "先观天", "看清局势再动手"],
+        "end_sub": p.lines.last().map(|l| l.chars().take(20).collect::<String>()).unwrap_or_default(),
+        "frames": frames,
+    })
+}
+
+/// 调 video_factory 出片（后台执行，进度走 content-progress 事件）
+#[tauri::command]
+pub fn content_produce(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> AppResult<serde_json::Value> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use tauri::{Emitter, Manager};
+
+    let state = app.state::<ContentStore>();
+    let project = {
+        let d = state.0.lock().unwrap();
+        d.projects.iter().find(|x| x.id == project_id).cloned()
+    }
+    .ok_or_else(|| AppError::Message("找不到该项目".into()))?;
+
+    if project.lines.len() != 4 {
+        return Err(AppError::Message("口播稿必须正好 4 段".into()));
+    }
+    if project.slug.trim().is_empty() {
+        return Err(AppError::Message("项目 slug 为空".into()));
+    }
+
+    let ws = home_workspace();
+    let factory = ws.join("video_factory.py");
+    if !factory.exists() {
+        return Err(AppError::Message("视频工厂脚本不存在，请检查安装".into()));
+    }
+
+    // 写配置到 video_template/
+    let cfg = build_project_config(&project);
+    let tpl_dir = ws.join("video_template");
+    std::fs::create_dir_all(&tpl_dir)?;
+    let cfg_path = tpl_dir.join(format!("factory_{}.json", project.slug));
+    std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg)?)?;
+
+    // 标记 producing
+    {
+        let mut d = state.0.lock().unwrap();
+        if let Some(p) = d.projects.iter_mut().find(|x| x.id == project_id) {
+            p.status = "producing".into();
+        }
+        let _ = save_all(&d);
+    }
+
+    let pid = project_id.clone();
+    let slug = project.slug.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+
+        let mut cmd = Command::new("python3");
+        cmd.arg(&factory)
+            .arg(&cfg_path)
+            .current_dir(&ws)
+            .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+            .env("HF_ENDPOINT", "https://hf-mirror.com")
+            .env("PYTHONUNBUFFERED", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = app2.emit("content-progress", serde_json::json!({
+                    "projectId": pid, "level": "error", "message": format!("无法启动出片: {e}")
+                }));
+                return;
+            }
+        };
+
+        let stderr = child.stderr.take();
+        let app_err = app2.clone();
+        let pid_err = pid.clone();
+        let err_t = stderr.map(|se| {
+            std::thread::spawn(move || {
+                for line in BufReader::new(se).lines().flatten() {
+                    if line.trim().is_empty() { continue; }
+                    let _ = app_err.emit("content-progress", serde_json::json!({
+                        "projectId": pid_err, "level": "info", "message": humanize(&line)
+                    }));
+                }
+            })
+        });
+
+        if let Some(so) = child.stdout.take() {
+            for line in BufReader::new(so).lines().flatten() {
+                if line.trim().is_empty() { continue; }
+                let _ = app2.emit("content-progress", serde_json::json!({
+                    "projectId": pid, "level": "info", "message": humanize(&line)
+                }));
+            }
+        }
+        if let Some(t) = err_t { let _ = t.join(); }
+        let status = child.wait().ok();
+        let success = status.map(|s| s.success()).unwrap_or(false);
+
+        // 找产物
+        let video = ws.join("outputs/口播").join(&slug).join("renders/video-vertical.mp4");
+        let st = app2.state::<ContentStore>();
+        {
+            let mut d = st.0.lock().unwrap();
+            if let Some(p) = d.projects.iter_mut().find(|x| x.id == pid) {
+                if success && video.exists() {
+                    p.status = "ready".into();
+                    p.video_path = video.to_string_lossy().to_string();
+                    p.duration = 0.0;
+                } else {
+                    p.status = "failed".into();
+                }
+            }
+            let _ = save_all(&d);
+        }
+
+        let _ = app2.emit("content-progress", serde_json::json!({
+            "projectId": pid,
+            "level": if success { "done" } else { "error" },
+            "message": if success { "出片完成".to_string() } else { "出片失败，请查看日志".to_string() },
+            "videoPath": if success { Some(video.to_string_lossy().to_string()) } else { None }
+        }));
+    });
+
+    Ok(serde_json::json!({ "ok": true, "projectId": project_id }))
+}
+
+/// 把流水线日志翻译成客户能懂的话
+fn humanize(line: &str) -> String {
+    let t = line.trim();
+    if let Some(rest) = t.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let msg = rest[end + 1..].trim();
+            if msg.contains("克隆配音") { return "正在用你的声音配音（约 5-10 分钟）".into(); }
+            if msg.contains("渲染画面") { return "正在渲染视频（约 5-8 分钟）".into(); }
+            if msg.contains("生成 4 卡") { return "正在生成画面卡片…".into(); }
+            if msg.contains("混音") { return "正在混音…".into(); }
+            if msg.contains("导出封面") { return "正在导出封面…".into(); }
+            if msg.contains("建立项目") { return "准备项目…".into(); }
+            if msg.contains("BGM") { return "处理背景音乐…".into(); }
+            if msg.contains("结构检查") { return "检查画面…".into(); }
+            if msg.contains("完成") { return "出片完成".into(); }
+            return msg.to_string();
+        }
+    }
+    t.chars().take(90).collect()
+}
+
+// ==================== 生成口播稿 + 卡片 ====================
+
+/// 基于选题生成 4 段口播稿 + 16 张卡（可再编辑）
+#[tauri::command]
+pub async fn content_generate_script(
+    app: tauri::AppHandle,
+    topic_id: String,
+) -> AppResult<ContentProject> {
+    use tauri::Manager;
+
+    let state = app.state::<ContentStore>();
+    let topic = {
+        let d = state.0.lock().unwrap();
+        d.topics.iter().find(|x| x.id == topic_id).cloned()
+    }
+    .ok_or_else(|| AppError::Message("找不到该选题".into()))?;
+
+    // 知识库注入（保证事实准确）
+    let kb_state = app.state::<crate::kb::KbStore>();
+    let items = kb_state.0.lock().unwrap().clone();
+    let kb_block = crate::kb::build_context_block(&items, &topic.title, 900);
+    let kb_part = if kb_block.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【你的业务事实资料（必须遵守）】\n{kb_block}\n")
+    };
+
+    let system = format!(
+        "你是短视频口播稿编剧。老板做的是东方决策思维（时位势人框架），讲给中小老板听。\n\
+         {kb_part}\n\
+         写一份 60-70 秒的口播稿，正好 4 段，每段 40-55 字。\n\n\
+         结构要求：\n\
+         段1 = 钩子+破认知（一句反常识的话，让人停下来）\n\
+         段2 = 展开痛点（说中他的处境）\n\
+         段3 = 给方法或比喻（让他觉得有收获）\n\
+         段4 = 立坐标+一个今晚就能做的动作\n\n\
+         语言要求：口语、短句、像跟人聊天。禁止「首先/其次」「众所周知」「在这个时代」。\n\
+         禁止承诺效果、禁止报价格、禁止出现「算命/占卜/吉凶」这类词。\n\n\
+         同时为每段配 4 张卡片（2×2 布局），每张卡 = 名称(≤6字) + 说明(≤10字)。\n\n\
+         输出严格 JSON，不要其他文字：\n\
+         {{\"lines\":[\"段1\",\"段2\",\"段3\",\"段4\"],\n\
+          \"frames\":[\n\
+           {{\"head\":\"标题带高亮\",\"sub\":\"副标题\",\"cards\":[[\"名1\",\"说明1\"],[\"名2\",\"说明2\"],[\"名3\",\"说明3\"],[\"名4\",\"说明4\"]],\"note\":\"收束句\"}},\n\
+           ...共4个\n\
+          ]}}"
+    );
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(
+        &settings,
+        &[
+            crate::llm::LlmMessage::system(system),
+            crate::llm::LlmMessage::user(format!(
+                "选题：{}\n客户原话参考：{}",
+                topic.title, topic.detail
+            )),
+        ],
+        None,
+    )
+    .await?;
+
+    // 解析
+    let raw = outcome.content;
+    let json_str = {
+        let s = raw.trim();
+        if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) {
+            &s[a..=b]
+        } else {
+            s
+        }
+    };
+    let parsed: serde_json::Value = serde_json::from_str(json_str)
+        .map_err(|e| AppError::Message(format!("模型返回格式不对：{e}")))?;
+
+    let lines: Vec<String> = parsed
+        .get("lines")
+        .and_then(|l| l.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if lines.len() != 4 {
+        return Err(AppError::Message("生成的文案不是 4 段，请重试".into()));
+    }
+    let frames = parsed.get("frames").cloned().unwrap_or(serde_json::json!([]));
+
+    // slug：用时间戳 + 简化标题
+    let slug_core: String = topic
+        .title
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_ascii())
+        .take(20)
+        .collect();
+    let slug = if slug_core.is_empty() {
+        format!("content-{}", chrono::Local::now().timestamp())
+    } else {
+        format!("c-{}", slug_core)
+    };
+
+    let project = ContentProject {
+        id: format!("cp-{}", uuid::Uuid::new_v4().simple()),
+        topic_id: topic.id.clone(),
+        slug,
+        title: topic.title.clone(),
+        lines,
+        frames,
+        video_path: String::new(),
+        duration: 0.0,
+        status: "ready".into(),
+        platforms: vec![],
+        created_at: now(),
+    };
+
+    // 存起来并更新选题状态
+    {
+        let mut d = state.0.lock().unwrap();
+        d.projects.insert(0, project.clone());
+        if let Some(t) = d.topics.iter_mut().find(|x| x.id == topic.id) {
+            t.status = "scripted".into();
+            t.slug = project.slug.clone();
+        }
+        save_all(&d)?;
+    }
+
+    Ok(project)
+}

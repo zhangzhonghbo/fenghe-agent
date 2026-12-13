@@ -276,6 +276,40 @@ export const api = {
     call<{ id: string; question: string; answer: string; category: string; hits: number; createdAt: string }[]>(
       "objection_delete", { id },
     ),
+  // ===== 内容工厂 =====
+  contentTopics: () =>
+    call<{
+      id: string; title: string; source: string; frequency: number; detail: string;
+      status: string; slug: string; videoPath: string; platforms: string[]; createdAt: string;
+    }[]>("content_topics"),
+  contentTopicSave: (topic: Record<string, unknown>) =>
+    call<{
+      id: string; title: string; source: string; frequency: number; detail: string;
+      status: string; slug: string; videoPath: string; platforms: string[]; createdAt: string;
+    }[]>("content_topic_save", { topic }),
+  contentTopicDelete: (id: string) =>
+    call<{
+      id: string; title: string; source: string; frequency: number; detail: string;
+      status: string; slug: string; videoPath: string; platforms: string[]; createdAt: string;
+    }[]>("content_topic_delete", { id }),
+  contentProjects: () =>
+    call<{
+      id: string; topicId: string; slug: string; title: string; lines: string[];
+      frames: unknown; videoPath: string; duration: number; status: string;
+      platforms: string[]; createdAt: string;
+    }[]>("content_projects"),
+  contentProjectSave: (project: Record<string, unknown>) => call<unknown[]>("content_project_save", { project }),
+  contentProjectDelete: (id: string) => call<unknown[]>("content_project_delete", { id }),
+  contentGenerateScript: (topicId: string) =>
+    call<{
+      id: string; topicId: string; slug: string; title: string; lines: string[];
+      frames: unknown; videoPath: string; status: string;
+    }>("content_generate_script", { topicId }),
+  contentExtractTopics: () =>
+    call<{ chatTitle: string; messageCount: number; created: number; titles: string[] }>("content_extract_topics"),
+  contentProduce: (projectId: string) =>
+    call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
+  contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 

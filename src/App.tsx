@@ -9,7 +9,7 @@ import {
   Info,
   LayoutDashboard,
   Settings as SettingsIcon,
-  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, MessageSquareReply, MessageSquare } from "lucide-react";
+  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, MessageSquareReply, MessageSquare, Clapperboard } from "lucide-react";
 import { AppProvider, useApp } from "./lib/store";
 import { onEvent } from "./lib/events";
 import { api } from "./lib/api";
@@ -24,6 +24,7 @@ import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import PipelinesPage from "./pages/Pipelines";
+import ContentFactoryPage from "./pages/ContentFactory";
 import WeChatReplyPage from "./pages/WeChatReply";
 import IntelPage from "./pages/Intel";
 import PreviewCenterPage from "./pages/PreviewCenter";
@@ -43,6 +44,7 @@ export type RouteKey =
   | "workspace"
   | "agents"
   | "knowledge"
+  | "content"
   | "pipelines"
   | "reply"
   | "wechat"
@@ -71,9 +73,8 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "workspace", label: "工作区", icon: <FolderOpen /> },
       { key: "agents", label: "智能体", icon: <Bot /> },
       { key: "knowledge", label: "知识库", icon: <BookOpen /> },
-      { key: "pipelines", label: "流水线", icon: <FlaskConical /> },
+      { key: "content", label: "内容工厂", icon: <Clapperboard /> },
       { key: "wechat", label: "微信回复", icon: <MessageSquare /> },
-      { key: "intel", label: "情报中心", icon: <Radar /> },
       { key: "preview", label: "预览", icon: <Eye /> },
       { key: "memo", label: "工作备忘", icon: <StickyNote /> },
     ],
@@ -282,7 +283,7 @@ function Shell() {
         {route === "agents" && <AgentsPage onNavigate={navigate} />}
         {route === "knowledge" && <KnowledgePage />}
         {route === "wechat" && <WeChatReplyPage />}
-        {route === "pipelines" && <PipelinesPage />}
+        {route === "content" && <ContentFactoryPage />}
         {route === "intel" && <IntelPage />}
         {route === "preview" && <PreviewCenterPage />}
         {route === "skills" && <Skills />}

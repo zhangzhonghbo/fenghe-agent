@@ -13,6 +13,7 @@ mod replyassist;
 mod wechat;
 mod localmodel;
 mod objection;
+mod content;
 mod devenv;
 mod error;
 mod llm;
@@ -214,6 +215,7 @@ pub fn run() {
         .manage(wechat::WxLock::default())
         .manage(wechat::AutoState::default())
         .manage(objection::ObjectionStore(Mutex::new(objection::load_and_seed())))
+        .manage(content::ContentStore(Mutex::new(content::load_all())))
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
@@ -290,6 +292,16 @@ pub fn run() {
             wechat::wx_auto_config,
             wechat::wx_auto_status,
             wechat::wx_select,
+            content::content_topics,
+            content::content_topic_save,
+            content::content_topic_delete,
+            content::content_projects,
+            content::content_project_save,
+            content::content_project_delete,
+            content::content_generate_script,
+            content::content_extract_topics,
+            content::content_produce,
+            content::content_export_json,
             objection::objection_list,
             objection::objection_save,
             objection::objection_delete,

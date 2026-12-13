@@ -152,6 +152,11 @@ fn send_cmd_raw(cmd: &str, extra: serde_json::Value, timeout_ms: u64) -> AppResu
 }
 
 /// 统一入口：确保 daemon 在跑后发命令
+/// 供其它模块复用（content.rs 提取选题时读会话）
+pub fn run_bridge_public(lock: &Arc<Mutex<()>>, args: &[String], timeout_secs: u64) -> AppResult<Value> {
+    run_bridge(lock, args, timeout_secs)
+}
+
 fn run_bridge(_lock: &Arc<Mutex<()>>, args: &[String], _timeout_secs: u64) -> AppResult<Value> {
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("status");
     match cmd {
