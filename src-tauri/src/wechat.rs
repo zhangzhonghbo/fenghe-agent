@@ -39,7 +39,9 @@ fn bridge_app() -> Option<PathBuf> {
 
 /// 常驻桥接守护目录
 fn bridge_dirs() -> (PathBuf, PathBuf) {
-    let base = std::env::temp_dir();
+    // 必须用 /tmp 绝对路径：std::env::temp_dir() 在 macOS 返回沙盒私有目录
+    // (/var/folders/.../T/)，与 Swift 端写死的 /tmp 不通，会导致桥接永远超时。
+    let base = PathBuf::from("/tmp");
     (base.join("wxbridge_in"), base.join("wxbridge_out"))
 }
 
@@ -63,7 +65,7 @@ fn ensure_daemon() -> AppResult<()> {
     std::thread::sleep(Duration::from_millis(500));
 
     // 清理 pid 与残留命令，避免多进程抢同一批命令文件
-    let pid_file = std::env::temp_dir().join("wxbridge.pid");
+    let pid_file = PathBuf::from("/tmp/wxbridge.pid");
     let _ = std::fs::remove_file(&pid_file);
     if let Ok(rd) = std::fs::read_dir(&in_dir) {
         for e in rd.flatten() {

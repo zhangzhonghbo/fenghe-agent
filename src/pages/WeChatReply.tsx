@@ -1,19 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle, Check, ChevronDown, CircleAlert, Loader2, MessageSquare, Play,
-  RefreshCw, Send, Settings2, ShieldAlert, Sparkles, Square, Zap, X,
+  AlertCircle, Check, ChevronDown, Loader2, MessageSquare, Play, RefreshCw,
+  Send, Settings2, ShieldAlert, Sparkles, Square, X, Zap,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
 import { useApp } from "../lib/store";
-
-/**
- * 微信回复 — 一屏完成「谁找我 → 他说什么 → 我回什么」
- *
- * 两种模式：
- *   助手：AI 起草，你点发送（推荐，安全）
- *   自动：白名单自动回复（需谨慎）
- */
 
 type Chat = { name: string; preview: string; unread: string; time?: string; pinned?: boolean; muted?: boolean };
 type Msg = { kind: string; text: string };
@@ -24,16 +16,18 @@ type Cfg = {
 };
 type LogItem = { at: string; chat: string; action: string; detail: string };
 
-const TONE_COLOR: Record<string, string> = { 简洁: "#3fb950", 详细: "#58a6ff", 安抚: "#d29922" };
-const ACTION_STYLE: Record<string, { color: string; label: string }> = {
-  start: { color: "#3fb950", label: "启动" },
-  stop: { color: "#8b949e", label: "停止" },
-  pause: { color: "#d29922", label: "暂停" },
-  detect: { color: "#58a6ff", label: "发现" },
-  sent: { color: "#3fb950", label: "已发" },
-  dry: { color: "#d29922", label: "演练" },
-  skip: { color: "#8b949e", label: "跳过" },
-  error: { color: "#f85149", label: "错误" },
+const TONE_COLOR: Record<string, string> = {
+  简洁: "var(--ok)", 详细: "var(--accent)", 安抚: "var(--warn)",
+};
+const ACTION_LABEL: Record<string, { color: string; label: string }> = {
+  start: { color: "var(--ok)", label: "启动" },
+  stop: { color: "var(--muted)", label: "停止" },
+  pause: { color: "var(--warn)", label: "暂停" },
+  detect: { color: "var(--accent)", label: "发现" },
+  sent: { color: "var(--ok)", label: "已发" },
+  dry: { color: "var(--warn)", label: "演练" },
+  skip: { color: "var(--muted)", label: "跳过" },
+  error: { color: "var(--danger)", label: "错误" },
 };
 
 export default function WeChatReply() {
@@ -52,37 +46,43 @@ export default function WeChatReply() {
   const [manual, setManual] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [lastSentAt, setLastSentAt] = useState("");
+  const [err, setErr] = useState("");
   const timer = useRef<number | null>(null);
 
-  // 自动模式状态
   const [autoRunning, setAutoRunning] = useState(false);
   const [cfg, setCfg] = useState<Cfg>({ whitelist: [], intervalSecs: 90, dailyLimit: 30, delayMinSecs: 5, delayMaxSecs: 15, dryRun: true });
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [newName, setNewName] = useState("");
 
-  const ready = status?.trusted && status?.wechatRunning && status?.chatOpen;
+  const ready = !!(status?.trusted && status?.wechatRunning && status?.chatOpen);
 
-  // ---------- 数据加载 ----------
   const refresh = useCallback(async (silent = true) => {
     if (!silent) setBusy("load");
     try {
       const st = await api.wxStatus();
       setStatus(st);
       if (st.trusted && st.wechatRunning) {
-        const l = await api.wxChats();
-        setChats(l.chats ?? []);
+        try {
+          const l = await api.wxChats();
+          setChats(l.chats ?? []);
+          setErr("");
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : String(e));
+        }
         if (st.chatOpen) {
-          const cur = await api.wxCurrent();
-          setActive(cur.chatTitle ?? "");
-          setMessages(cur.messages ?? []);
+          try {
+            const cur = await api.wxCurrent();
+            setActive(cur.chatTitle ?? "");
+            setMessages(cur.messages ?? []);
+          } catch { /* 忽略单次失败 */ }
         }
       }
     } catch (e) {
-      if (!silent) toast("error", e instanceof Error ? e.message : String(e));
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       if (!silent) setBusy("");
     }
-  }, [toast]);
+  }, []);
 
   const refreshAuto = useCallback(async () => {
     try {
@@ -105,7 +105,6 @@ export default function WeChatReply() {
     return () => { if (timer.current) window.clearInterval(timer.current); };
   }, [refresh, refreshAuto, mode]);
 
-  // ---------- 操作 ----------
   async function openChat(name: string) {
     setActive(name);
     setCands([]);
@@ -118,21 +117,15 @@ export default function WeChatReply() {
   }
 
   async function generate() {
-    if (!ready) {
-      toast("error", "请先在微信里点开一个对话");
-      return;
-    }
-    setBusy("gen");
-    setCands([]);
+    if (!ready) { toast("error", "请先在微信里点开一个对话"); return; }
+    setBusy("gen"); setCands([]);
     try {
       const r = await api.wxSuggest();
       setCands(r.candidates ?? []);
       if (!r.candidates?.length) toast("error", "没生成出内容，请重试");
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy("");
-    }
+    } finally { setBusy(""); }
   }
 
   async function send(text: string, key: string) {
@@ -152,9 +145,7 @@ export default function WeChatReply() {
       }
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
-    } finally {
-      setSendingKey("");
-    }
+    } finally { setSendingKey(""); }
   }
 
   async function saveCfg(next: Partial<Cfg>) {
@@ -166,10 +157,7 @@ export default function WeChatReply() {
   async function toggleAuto(on: boolean) {
     try {
       if (on) {
-        if (cfg.whitelist.length === 0) {
-          toast("error", "请先添加至少一个白名单联系人");
-          return;
-        }
+        if (cfg.whitelist.length === 0) { toast("error", "请先添加至少一个白名单联系人"); return; }
         await saveCfg(cfg);
         await api.wxAutoStart();
         setAutoRunning(true);
@@ -186,184 +174,232 @@ export default function WeChatReply() {
   }
 
   const engineLabel = settings?.llm?.mode === "ollama" ? "本地模型" : "云端模型";
-  const unreadTotal = useMemo(() => chats.reduce((n, c) => n + (c.unread ? 1 : 0), 0), [chats]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* ===== 顶栏：模式切换 + 状态 ===== */}
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[#21262d] px-5 py-3">
+    <div className="h-full flex flex-col overflow-hidden" style={{ background: "var(--bg-page)" }}>
+      {/* 顶栏 */}
+      <div
+        className="flex items-center gap-3 px-5 py-3 shrink-0"
+        style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}
+      >
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#3fb950]/15">
-            <MessageSquare className="h-4 w-4 text-[#3fb950]" />
+          <div
+            className="flex items-center justify-center rounded-lg"
+            style={{ width: 32, height: 32, background: "var(--accent-soft)" }}
+          >
+            <MessageSquare size={16} style={{ color: "var(--accent)" }} />
           </div>
-          <h1 className="text-base font-bold text-[#e6edf3]">微信回复</h1>
+          <h1 style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>微信回复</h1>
         </div>
 
         {/* 模式切换 */}
-        <div className="flex rounded-lg bg-[#161b22] p-0.5">
+        <div className="flex rounded-lg p-0.5" style={{ background: "var(--surface-3)" }}>
           <button
             onClick={() => setMode("assist")}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              mode === "assist" ? "bg-[#3fb950] text-[#0a0c10]" : "text-[#8b949e] hover:text-[#e6edf3]"
-            }`}
+            className="flex items-center gap-1.5 rounded-md px-3 py-1.5 transition"
+            style={{
+              fontSize: 12, fontWeight: 600,
+              background: mode === "assist" ? "var(--accent)" : "transparent",
+              color: mode === "assist" ? "var(--accent-ink)" : "var(--muted)",
+            }}
           >
-            <Sparkles className="h-3.5 w-3.5" /> 助手
+            <Sparkles size={13} /> 助手
           </button>
           <button
             onClick={() => setMode("auto")}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              mode === "auto" ? "bg-[#d29922] text-[#0a0c10]" : "text-[#8b949e] hover:text-[#e6edf3]"
-            }`}
+            className="flex items-center gap-1.5 rounded-md px-3 py-1.5 transition"
+            style={{
+              fontSize: 12, fontWeight: 600,
+              background: mode === "auto" ? "var(--warn)" : "transparent",
+              color: mode === "auto" ? "#fff" : "var(--muted)",
+            }}
           >
-            <Zap className="h-3.5 w-3.5" /> 自动
-            {autoRunning && <span className="ml-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-[#0a0c10]" />}
+            <Zap size={13} /> 自动
+            {autoRunning && <span className="ml-0.5 rounded-full" style={{ width: 6, height: 6, background: "#fff" }} />}
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="flex items-center gap-1.5">
           <Pill ok={!!status?.trusted} text={status?.trusted ? "已授权" : "未授权"} />
           <Pill ok={!!status?.wechatRunning} text={status?.wechatRunning ? "微信在线" : "微信离线"} />
           {status?.chatOpen && <Pill ok text="对话已打开" />}
         </div>
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="rounded-full bg-[#161b22] px-2.5 py-1 text-xs text-[#8b949e]">{engineLabel}</span>
+          <span className="rounded-full px-2.5 py-1" style={{ fontSize: 11, background: "var(--surface-3)", color: "var(--muted)" }}>
+            {engineLabel}
+          </span>
           <button
             onClick={() => refresh(false)}
-            className="flex items-center gap-1 rounded-lg border border-[#30363d] px-2.5 py-1.5 text-xs text-[#8b949e] hover:border-[#3fb950] hover:text-[#3fb950]"
+            className="flex items-center justify-center rounded-lg"
+            style={{ width: 30, height: 30, border: "1px solid var(--line)", color: "var(--muted)" }}
+            title="刷新"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy === "load" ? "animate-spin" : ""}`} />
+            <RefreshCw size={14} className={busy === "load" ? "animate-spin" : ""} />
           </button>
         </div>
       </div>
 
-      {/* 未就绪提示 */}
+      {/* 错误 / 未授权提示 */}
+      {err && (
+        <div
+          className="flex items-start gap-2 px-5 py-2 shrink-0"
+          style={{ background: "rgba(229,72,77,.08)", borderBottom: "1px solid rgba(229,72,77,.2)" }}
+        >
+          <AlertCircle size={14} style={{ color: "var(--danger)", marginTop: 2 }} />
+          <span style={{ fontSize: 12, color: "var(--danger)" }}>{err}</span>
+        </div>
+      )}
       {status && !status.trusted && (
-        <Banner tone="error" icon={<CircleAlert className="h-4 w-4" />}
+        <Tip
+          color="var(--danger)"
           title="还没有授权辅助功能"
-          desc="到 系统设置 → 隐私与安全性 → 辅助功能 勾选 WxBridge，然后点右上角刷新。" />
+          desc="打开 系统设置 → 隐私与安全性 → 辅助功能，勾选 WxBridge 后点右上角刷新。"
+        />
       )}
       {status?.trusted && !status.wechatRunning && (
-        <Banner tone="error" icon={<CircleAlert className="h-4 w-4" />}
-          title="微信没有在运行" desc="请先打开微信并登录。" />
+        <Tip color="var(--danger)" title="微信没有在运行" desc="请先打开微信并登录。" />
       )}
 
-      {/* ===== 主体 ===== */}
+      {/* 主体 */}
       {mode === "assist" ? (
-        <div className="flex min-h-0 flex-1">
-          {/* 左：会话列表 */}
-          <div className="flex w-60 shrink-0 flex-col border-r border-[#21262d]">
-            <div className="flex items-center justify-between px-3 py-2 text-xs text-[#6e7681]">
-              <span>会话</span>
-              {unreadTotal > 0 && <span className="text-[#f85149]">{unreadTotal} 个有未读</span>}
+        <div className="flex flex-1 min-h-0">
+          {/* 左：会话 */}
+          <div
+            className="flex flex-col shrink-0"
+            style={{ width: 232, background: "var(--surface)", borderRight: "1px solid var(--line)" }}
+          >
+            <div className="flex items-center justify-between px-3 py-2 shrink-0" style={{ borderBottom: "1px solid var(--line)" }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-dim)" }}>会话</span>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>{chats.length}</span>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto">
               {chats.length === 0 && (
-                <p className="px-3 py-6 text-center text-xs text-[#6e7681]">没有会话</p>
+                <p className="px-3 py-8 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
+                  {status?.trusted ? "没有读到会话" : "等待授权…"}
+                </p>
               )}
-              {chats.map((c) => (
-                <button
-                  key={c.name}
-                  onClick={() => openChat(c.name)}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-[#161b22] ${
-                    active === c.name ? "bg-[#3fb950]/10" : ""
-                  }`}
-                >
-                  <div
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
-                    style={{ background: avatarColor(c.name) }}
+              {chats.map((c) => {
+                const on = active === c.name;
+                return (
+                  <button
+                    key={c.name}
+                    onClick={() => openChat(c.name)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left transition"
+                    style={{ background: on ? "var(--accent-soft)" : "transparent", borderLeft: on ? "3px solid var(--accent)" : "3px solid transparent" }}
                   >
-                    {c.name.slice(0, 1)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1">
-                      <span className={`truncate text-xs ${active === c.name ? "font-bold text-[#e6edf3]" : "text-[#c9d1d9]"}`}>
-                        {c.name}
-                      </span>
-                      {c.unread && <span className="shrink-0 text-[10px] text-[#f85149]">●</span>}
+                    <div
+                      className="flex items-center justify-center rounded-md shrink-0"
+                      style={{ width: 30, height: 30, background: avatarColor(c.name), color: "#fff", fontSize: 12, fontWeight: 600 }}
+                    >
+                      {c.name.slice(0, 1)}
                     </div>
-                    <div className="truncate text-[11px] text-[#6e7681]">{c.preview}</div>
-                  </div>
-                </button>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <span className="truncate" style={{ fontSize: 12.5, fontWeight: on ? 700 : 500, color: "var(--text)" }}>
+                          {c.name}
+                        </span>
+                        {c.unread && <span style={{ width: 6, height: 6, borderRadius: 3, background: "var(--danger)" }} />}
+                      </div>
+                      <div className="truncate" style={{ fontSize: 11, color: "var(--faint)" }}>{c.preview}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* 右：对话 + 建议 */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            {/* 对话头部 */}
-            <div className="flex shrink-0 items-center gap-2 border-b border-[#21262d] px-4 py-2">
-              <span className="truncate text-sm font-bold text-[#e6edf3]">{active || "未选择会话"}</span>
-              {ready && (
-                <button
-                  onClick={generate}
-                  disabled={busy === "gen"}
-                  className="ml-auto flex items-center gap-2 rounded-lg bg-[#3fb950] px-4 py-2 text-xs font-bold text-[#0a0c10] disabled:opacity-50"
-                >
-                  {busy === "gen" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {busy === "gen" ? "生成中…" : "生成回复"}
-                </button>
-              )}
-              {lastSentAt && <span className="text-xs text-[#3fb950]">上次发送 {lastSentAt}</span>}
+          <div className="flex flex-col flex-1 min-w-0">
+            {/* 对话头 */}
+            <div
+              className="flex items-center gap-3 px-4 py-2.5 shrink-0"
+              style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}
+            >
+              <span className="truncate" style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
+                {active || "未选择会话"}
+              </span>
+              {lastSentAt && <span style={{ fontSize: 11, color: "var(--ok)" }}>上次发送 {lastSentAt}</span>}
+              <button
+                onClick={generate}
+                disabled={busy === "gen" || !ready}
+                className="ml-auto flex items-center gap-2 rounded-lg px-4 py-2 transition"
+                style={{
+                  fontSize: 13, fontWeight: 600,
+                  background: ready ? "var(--accent)" : "var(--surface-3)",
+                  color: ready ? "#fff" : "var(--faint)",
+                  cursor: ready ? "pointer" : "not-allowed",
+                  boxShadow: ready ? "var(--shadow-glow)" : "none",
+                }}
+              >
+                {busy === "gen" ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                {busy === "gen" ? "生成中…" : "生成回复"}
+              </button>
             </div>
 
             {/* 消息流 */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              {messages.length === 0 && (
-                <p className="py-10 text-center text-xs text-[#6e7681]">
-                  {ready ? "这个对话还没有消息" : "在微信里点开一个对话，这里会显示内容"}
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+              {messages.length === 0 ? (
+                <p className="py-12 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
+                  {ready ? "这个对话还没有消息" : "在微信里点开一个对话，这里会同步显示"}
                 </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {messages.map((m, i) => <MsgRow key={i} m={m} />)}
+                </div>
               )}
-              <div className="space-y-2">
-                {messages.map((m, i) => <MsgRow key={i} m={m} />)}
-              </div>
             </div>
 
-            {/* AI 建议 */}
-            <div className="shrink-0 border-t border-[#21262d] bg-[#0a0c10] px-4 py-3">
-              <div className="mb-2 flex items-center gap-2">
-                <span className="text-xs font-bold text-[#8b949e]">建议回复</span>
+            {/* 建议区 */}
+            <div
+              className="shrink-0 px-4 py-3"
+              style={{ background: "var(--surface)", borderTop: "1px solid var(--line)" }}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>建议回复</span>
                 {cands.length > 0 && (
-                  <button onClick={generate} className="text-xs text-[#3fb950] hover:underline">换一批</button>
+                  <button onClick={generate} style={{ fontSize: 11, color: "var(--accent)" }}>换一批</button>
                 )}
-                <span className="ml-auto text-xs text-[#6e7681]">{cands.length ? `${cands.length} 条可选` : ""}</span>
+                <span className="ml-auto" style={{ fontSize: 11, color: "var(--faint)" }}>
+                  {cands.length ? `${cands.length} 条可选` : ""}
+                </span>
               </div>
 
               {cands.length === 0 ? (
-                <p className="py-3 text-center text-xs text-[#6e7681]">
+                <p className="py-3 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
                   {ready ? "点右上「生成回复」，AI 会读这个对话给 3 条候选" : "—"}
                 </p>
               ) : (
-                <div className="max-h-56 space-y-2 overflow-y-auto">
+                <div className="flex flex-col gap-2" style={{ maxHeight: 200, overflowY: "auto" }}>
                   {cands.map((c, i) => {
                     const key = `c${i}`;
-                    const color = TONE_COLOR[c.tone] ?? "#8b949e";
+                    const color = TONE_COLOR[c.tone] ?? "var(--muted)";
                     const isSent = sentOk === key;
                     return (
-                      <div key={key} className="group flex items-start gap-2 rounded-lg border border-[#21262d] bg-[#0d1117] p-2.5">
+                      <div
+                        key={key}
+                        className="flex items-start gap-2 rounded-lg p-2.5"
+                        style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}
+                      >
                         <span
-                          className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold"
-                          style={{ background: `${color}22`, color }}
+                          className="rounded shrink-0"
+                          style={{ padding: "2px 6px", fontSize: 10, fontWeight: 700, background: `${color}1a`, color }}
                         >
                           {c.tone}
                         </span>
-                        <p className="flex-1 text-xs leading-relaxed text-[#e6edf3]">{c.text}</p>
+                        <p className="flex-1" style={{ fontSize: 12.5, lineHeight: 1.65, color: "var(--text)" }}>{c.text}</p>
                         <button
                           onClick={() => send(c.text, key)}
                           disabled={!!sendingKey}
-                          className={`flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-bold transition ${
-                            isSent
-                              ? "bg-[#3fb950] text-[#0a0c10]"
-                              : "bg-[#3fb950]/15 text-[#3fb950] hover:bg-[#3fb950] hover:text-[#0a0c10]"
-                          } disabled:opacity-40`}
+                          className="flex items-center gap-1 rounded-md shrink-0 transition"
+                          style={{
+                            padding: "5px 10px", fontSize: 11.5, fontWeight: 600,
+                            background: isSent ? "var(--ok)" : "var(--accent-soft)",
+                            color: isSent ? "#fff" : "var(--accent)",
+                            opacity: sendingKey && sendingKey !== key ? 0.4 : 1,
+                          }}
                         >
-                          {sendingKey === key ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : isSent ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <Send className="h-3 w-3" />
-                          )}
+                          {sendingKey === key ? <Loader2 size={12} className="animate-spin" /> : isSent ? <Check size={12} /> : <Send size={12} />}
                           {isSent ? "已发" : "发送"}
                         </button>
                       </div>
@@ -373,18 +409,28 @@ export default function WeChatReply() {
               )}
 
               {/* 手动输入 */}
-              <div className="mt-2 flex items-center gap-2">
+              <div className="flex items-center gap-2 mt-2">
                 <input
                   value={manual}
                   onChange={(e) => setManual(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && send(manual, "manual")}
                   placeholder="或者自己写一句…"
-                  className="flex-1 rounded-lg border border-[#30363d] bg-[#010409] px-3 py-1.5 text-xs text-[#e6edf3] outline-none focus:border-[#3fb950]"
+                  className="flex-1 rounded-lg"
+                  style={{
+                    padding: "7px 10px", fontSize: 12.5, color: "var(--text)",
+                    background: "var(--surface-2)", border: "1px solid var(--line)", outline: "none",
+                  }}
                 />
                 <button
                   onClick={() => send(manual, "manual")}
                   disabled={!manual.trim() || !!sendingKey}
-                  className="rounded-lg border border-[#30363d] px-3 py-1.5 text-xs text-[#8b949e] hover:border-[#3fb950] hover:text-[#3fb950] disabled:opacity-40"
+                  className="rounded-lg"
+                  style={{
+                    padding: "7px 14px", fontSize: 12, fontWeight: 600,
+                    border: "1px solid var(--line-strong)",
+                    color: manual.trim() ? "var(--text)" : "var(--faint)",
+                    background: "var(--surface)",
+                  }}
                 >
                   发送
                 </button>
@@ -394,126 +440,148 @@ export default function WeChatReply() {
         </div>
       ) : (
         /* ===== 自动模式 ===== */
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
-          {/* 开关卡片 */}
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#d29922]/30 bg-[#d29922]/8 p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-xl p-4 mb-4"
+            style={{ background: "var(--surface)", border: "1px solid var(--line)" }}
+          >
             <button
               onClick={() => toggleAuto(!autoRunning)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold ${
-                autoRunning ? "border border-[#f85149]/50 text-[#f85149]" : "bg-[#d29922] text-[#0a0c10]"
-              }`}
+              className="flex items-center gap-2 rounded-lg px-4 py-2.5"
+              style={{
+                fontSize: 13, fontWeight: 700,
+                background: autoRunning ? "rgba(229,72,77,.1)" : "var(--warn)",
+                color: autoRunning ? "var(--danger)" : "#fff",
+                border: autoRunning ? "1px solid rgba(229,72,77,.4)" : "none",
+              }}
             >
-              {autoRunning ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {autoRunning ? <Square size={14} /> : <Play size={14} />}
               {autoRunning ? "停止自动回复" : "启动自动回复"}
             </button>
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <input type="checkbox" checked={cfg.dryRun} onChange={(e) => saveCfg({ dryRun: e.target.checked })} className="accent-[#d29922]" />
-              <span className={cfg.dryRun ? "text-[#d29922]" : "font-bold text-[#f85149]"}>
-                {cfg.dryRun ? "演练模式（只生成，不发送）" : "⚠️ 真实发送"}
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={cfg.dryRun} onChange={(e) => saveCfg({ dryRun: e.target.checked })} style={{ accentColor: "var(--warn)" }} />
+              <span style={{ fontSize: 12, fontWeight: 600, color: cfg.dryRun ? "var(--warn)" : "var(--danger)" }}>
+                {cfg.dryRun ? "演练模式（只生成不发送）" : "⚠️ 真实发送"}
               </span>
             </label>
-            <span className="text-xs text-[#8b949e]">
-              白名单 {cfg.whitelist.length} 人 · 每 {cfg.intervalSecs}s 检查 · 每日上限 {cfg.dailyLimit} 条
+
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              白名单 {cfg.whitelist.length} 人 · 每 {cfg.intervalSecs}s 检查 · 每日 ≤{cfg.dailyLimit} 条
             </span>
+
             <button
               onClick={() => setShowSettings((v) => !v)}
-              className="ml-auto flex items-center gap-1 rounded-lg border border-[#30363d] px-2.5 py-1.5 text-xs text-[#8b949e] hover:border-[#d29922]"
+              className="ml-auto flex items-center gap-1 rounded-lg px-2.5 py-1.5"
+              style={{ fontSize: 12, border: "1px solid var(--line)", color: "var(--muted)" }}
             >
-              <Settings2 className="h-3.5 w-3.5" /> 设置
-              <ChevronDown className={`h-3 w-3 transition ${showSettings ? "rotate-180" : ""}`} />
+              <Settings2 size={13} /> 设置
+              <ChevronDown size={12} style={{ transform: showSettings ? "rotate(180deg)" : "none", transition: ".15s" }} />
             </button>
           </div>
 
-          {/* 设置抽屉 */}
           {showSettings && (
-            <div className="mb-4 space-y-4 rounded-xl border border-[#30363d] bg-[#0d1117] p-4">
-              <div>
-                <div className="mb-2 text-xs font-bold text-[#8b949e]">白名单（只回复这些人）</div>
-                <div className="mb-2 flex gap-2">
-                  <input
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && newName.trim()) {
-                        saveCfg({ whitelist: [...cfg.whitelist, newName.trim()] });
-                        setNewName("");
-                      }
-                    }}
-                    placeholder="输入微信昵称，回车添加"
-                    className="flex-1 rounded-lg border border-[#30363d] bg-[#010409] px-3 py-1.5 text-xs text-[#e6edf3] outline-none focus:border-[#d29922]"
-                  />
-                  <button
-                    onClick={() => {
-                      if (!newName.trim()) return;
+            <div className="rounded-xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+              <div className="mb-2" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>
+                白名单（只回复这些人）
+              </div>
+              <div className="flex gap-2 mb-2">
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && newName.trim()) {
                       saveCfg({ whitelist: [...cfg.whitelist, newName.trim()] });
                       setNewName("");
-                    }}
-                    className="rounded-lg border border-[#30363d] px-3 py-1.5 text-xs text-[#8b949e] hover:border-[#d29922]"
-                  >
-                    添加
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {cfg.whitelist.length === 0 && <span className="text-xs text-[#6e7681]">还没有联系人</span>}
-                  {cfg.whitelist.map((w) => (
-                    <span key={w} className="inline-flex items-center gap-1 rounded-full bg-[#161b22] px-2 py-0.5 text-xs text-[#e6edf3]">
-                      {w}
-                      <button onClick={() => saveCfg({ whitelist: cfg.whitelist.filter((x) => x !== w) })} className="text-[#6e7681] hover:text-[#f85149]">
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-                {chats.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    <span className="text-[11px] text-[#6e7681]">快速添加：</span>
-                    {chats.slice(0, 6).filter((c) => !cfg.whitelist.includes(c.name)).map((c) => (
-                      <button
-                        key={c.name}
-                        onClick={() => saveCfg({ whitelist: [...cfg.whitelist, c.name] })}
-                        className="rounded border border-[#30363d] px-1.5 py-0.5 text-[11px] text-[#8b949e] hover:border-[#d29922]"
-                      >
-                        + {c.name.slice(0, 8)}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                    }
+                  }}
+                  placeholder="输入微信昵称，回车添加"
+                  className="flex-1 rounded-lg"
+                  style={{ padding: "7px 10px", fontSize: 12.5, background: "var(--surface-2)", border: "1px solid var(--line)", color: "var(--text)", outline: "none" }}
+                />
+                <button
+                  onClick={() => {
+                    if (!newName.trim()) return;
+                    saveCfg({ whitelist: [...cfg.whitelist, newName.trim()] });
+                    setNewName("");
+                  }}
+                  className="rounded-lg"
+                  style={{ padding: "7px 14px", fontSize: 12, border: "1px solid var(--line-strong)", color: "var(--text)" }}
+                >
+                  添加
+                </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {cfg.whitelist.length === 0 && <span style={{ fontSize: 12, color: "var(--faint)" }}>还没有联系人</span>}
+                {cfg.whitelist.map((w) => (
+                  <span
+                    key={w}
+                    className="inline-flex items-center gap-1 rounded-full"
+                    style={{ padding: "3px 10px", fontSize: 12, background: "var(--surface-3)", color: "var(--text)" }}
+                  >
+                    {w}
+                    <button onClick={() => saveCfg({ whitelist: cfg.whitelist.filter((x) => x !== w) })} style={{ color: "var(--muted)" }}>
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              {chats.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 mb-3">
+                  <span style={{ fontSize: 11, color: "var(--faint)" }}>快速添加：</span>
+                  {chats.slice(0, 8).filter((c) => !cfg.whitelist.includes(c.name)).map((c) => (
+                    <button
+                      key={c.name}
+                      onClick={() => saveCfg({ whitelist: [...cfg.whitelist, c.name] })}
+                      className="rounded"
+                      style={{ padding: "2px 8px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)" }}
+                    >
+                      + {c.name.slice(0, 10)}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-4 gap-3">
                 <Num label="检查间隔(秒)" value={cfg.intervalSecs} min={30} max={600} onChange={(v) => saveCfg({ intervalSecs: v })} />
                 <Num label="每日上限(条)" value={cfg.dailyLimit} min={1} max={100} onChange={(v) => saveCfg({ dailyLimit: v })} />
                 <Num label="延迟下限(秒)" value={cfg.delayMinSecs} min={1} max={120} onChange={(v) => saveCfg({ delayMinSecs: v })} />
                 <Num label="延迟上限(秒)" value={cfg.delayMaxSecs} min={1} max={180} onChange={(v) => saveCfg({ delayMaxSecs: v })} />
               </div>
 
-              <div className="flex items-start gap-2 rounded-lg border border-[#f85149]/30 bg-[#f85149]/8 px-3 py-2">
-                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f85149]" />
-                <p className="text-[11px] leading-relaxed text-[#e6edf3]/70">
-                  自动回复会切换你微信的当前会话，且<b className="text-[#f85149]">有封号风险</b>。建议先用演练模式跑一天，确认回复质量后再真实发送。
+              <div
+                className="flex items-start gap-2 rounded-lg mt-3 px-3 py-2"
+                style={{ background: "rgba(229,72,77,.06)", border: "1px solid rgba(229,72,77,.2)" }}
+              >
+                <ShieldAlert size={13} style={{ color: "var(--danger)", marginTop: 2, flexShrink: 0 }} />
+                <p style={{ fontSize: 11.5, lineHeight: 1.7, color: "var(--text-dim)" }}>
+                  自动回复会切换微信当前会话，<b style={{ color: "var(--danger)" }}>有封号风险</b>。建议先用演练模式跑一天，确认质量后再真实发送。
                 </p>
               </div>
             </div>
           )}
 
-          {/* 日志 */}
-          <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-4">
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-xs font-bold text-[#8b949e]">运行日志</span>
-              <span className="text-xs text-[#6e7681]">{logs.length} 条</span>
+          <div className="rounded-xl p-4" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+            <div className="flex items-center gap-2 mb-2">
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>运行日志</span>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>{logs.length} 条</span>
             </div>
             {logs.length === 0 ? (
-              <p className="py-6 text-center text-xs text-[#6e7681]">还没有记录，启动后这里会显示每次动作</p>
+              <p className="py-8 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
+                还没有记录，启动后这里会显示每次动作
+              </p>
             ) : (
-              <div className="max-h-80 space-y-1 overflow-y-auto">
+              <div className="flex flex-col gap-0.5" style={{ maxHeight: 320, overflowY: "auto" }}>
                 {logs.map((l, i) => {
-                  const st = ACTION_STYLE[l.action] ?? { color: "#8b949e", label: l.action };
+                  const st = ACTION_LABEL[l.action] ?? { color: "var(--muted)", label: l.action };
                   return (
-                    <div key={i} className="flex items-start gap-2 rounded px-1 py-0.5 text-[11px] hover:bg-[#161b22]">
-                      <span className="shrink-0 text-[#6e7681]">{l.at}</span>
-                      <span className="shrink-0 rounded px-1.5" style={{ background: `${st.color}22`, color: st.color }}>{st.label}</span>
-                      <span className="shrink-0 text-[#c9d1d9]">{l.chat}</span>
-                      <span className="text-[#8b949e]">{l.detail}</span>
+                    <div key={i} className="flex items-start gap-2 rounded px-1 py-0.5" style={{ fontSize: 11.5 }}>
+                      <span style={{ color: "var(--faint)", flexShrink: 0 }}>{l.at}</span>
+                      <span className="rounded shrink-0" style={{ padding: "0 6px", background: `${st.color}1a`, color: st.color }}>{st.label}</span>
+                      <span style={{ color: "var(--text)", flexShrink: 0 }}>{l.chat}</span>
+                      <span style={{ color: "var(--muted)" }}>{l.detail}</span>
                     </div>
                   );
                 })}
@@ -523,11 +591,11 @@ export default function WeChatReply() {
         </div>
       )}
 
-      {/* 底部安全提示（助手模式） */}
+      {/* 底部提示 */}
       {mode === "assist" && (
-        <div className="shrink-0 border-t border-[#21262d] bg-[#0d1117] px-5 py-1.5">
-          <p className="text-[11px] text-[#6e7681]">
-            <ShieldAlert className="mr-1 inline h-3 w-3" />
+        <div className="shrink-0 px-5 py-1.5" style={{ background: "var(--surface)", borderTop: "1px solid var(--line)" }}>
+          <p className="flex items-center gap-1" style={{ fontSize: 11, color: "var(--faint)" }}>
+            <ShieldAlert size={11} />
             每条都要你点「发送」才发出；只读你当前打开的对话，不会自动切换、不会回复别人。
           </p>
         </div>
@@ -536,26 +604,23 @@ export default function WeChatReply() {
   );
 }
 
-// ---------- 小组件 ----------
 function Pill({ ok, text }: { ok: boolean; text: string }) {
+  const c = ok ? "var(--ok)" : "var(--danger)";
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
-      ok ? "bg-[#3fb950]/15 text-[#3fb950]" : "bg-[#f85149]/15 text-[#f85149]"
-    }`}>
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: "currentColor" }} />
+    <span className="inline-flex items-center gap-1 rounded-full" style={{ padding: "2px 8px", fontSize: 11, background: `${c}14`, color: c }}>
+      <span className="rounded-full" style={{ width: 5, height: 5, background: c }} />
       {text}
     </span>
   );
 }
 
-function Banner({ tone, icon, title, desc }: { tone: "error" | "warn"; icon: React.ReactNode; title: string; desc: string }) {
-  const color = tone === "error" ? "#f85149" : "#d29922";
+function Tip({ color, title, desc }: { color: string; title: string; desc: string }) {
   return (
-    <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg px-3 py-2" style={{ background: `${color}12`, border: `1px solid ${color}44` }}>
-      <span style={{ color }}>{icon}</span>
+    <div className="flex items-start gap-2 px-5 py-2.5 shrink-0" style={{ background: `${color}0d`, borderBottom: `1px solid ${color}33` }}>
+      <AlertCircle size={14} style={{ color, marginTop: 2 }} />
       <div>
-        <div className="text-xs font-bold" style={{ color }}>{title}</div>
-        <div className="text-[11px] text-[#e6edf3]/70">{desc}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color }}>{title}</div>
+        <div style={{ fontSize: 11.5, color: "var(--text-dim)" }}>{desc}</div>
       </div>
     </div>
   );
@@ -563,15 +628,21 @@ function Banner({ tone, icon, title, desc }: { tone: "error" | "warn"; icon: Rea
 
 function MsgRow({ m }: { m: Msg }) {
   if (m.kind === "time") {
-    return <div className="py-1 text-center text-[10px] text-[#6e7681]">{m.text}</div>;
+    return <div className="text-center py-1" style={{ fontSize: 10.5, color: "var(--faint)" }}>{m.text}</div>;
   }
   if (m.kind === "media") {
-    return <div className="text-[11px] italic text-[#6e7681]">[ {m.text} ]</div>;
+    return <div style={{ fontSize: 11, fontStyle: "italic", color: "var(--faint)" }}>[ {m.text} ]</div>;
   }
   return (
     <div className="flex items-start gap-2">
-      <div className="mt-0.5 h-6 w-6 shrink-0 rounded-md bg-[#30363d]" />
-      <div className="max-w-[75%] rounded-lg rounded-tl-sm bg-[#161b22] px-3 py-1.5 text-xs leading-relaxed text-[#e6edf3]">
+      <div className="rounded-md shrink-0" style={{ width: 24, height: 24, background: "var(--surface-3)", marginTop: 2 }} />
+      <div
+        className="rounded-lg"
+        style={{
+          maxWidth: "72%", padding: "7px 11px", fontSize: 12.5, lineHeight: 1.65,
+          background: "var(--surface-2)", border: "1px solid var(--line)", color: "var(--text)",
+        }}
+      >
         {m.text}
       </div>
     </div>
@@ -581,21 +652,22 @@ function MsgRow({ m }: { m: Msg }) {
 function Num({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
   return (
     <div>
-      <label className="mb-1 block text-[11px] text-[#6e7681]">{label}</label>
+      <label className="block mb-1" style={{ fontSize: 11, color: "var(--muted)" }}>{label}</label>
       <input
         type="number"
         value={value}
         min={min}
         max={max}
         onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || min)))}
-        className="w-full rounded-lg border border-[#30363d] bg-[#010409] px-2 py-1 text-xs text-[#e6edf3] outline-none focus:border-[#d29922]"
+        className="w-full rounded-lg"
+        style={{ padding: "5px 8px", fontSize: 12, background: "var(--surface-2)", border: "1px solid var(--line)", color: "var(--text)", outline: "none" }}
       />
     </div>
   );
 }
 
 function avatarColor(s: string) {
-  const palette = ["#5b8ff9", "#61ddaa", "#f6a623", "#f56a79", "#9270ca", "#2fb1be", "#e86452"];
+  const palette = ["#1058f8", "#18a058", "#d98a00", "#e5484d", "#7c5cf0", "#0a9aa8", "#d9622b"];
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973;
   return palette[h % palette.length];
