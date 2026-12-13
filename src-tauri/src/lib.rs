@@ -14,6 +14,7 @@ mod wechat;
 mod localmodel;
 mod objection;
 mod content;
+mod creatorhub;
 mod devenv;
 mod error;
 mod llm;
@@ -216,6 +217,8 @@ pub fn run() {
         .manage(wechat::AutoState::default())
         .manage(objection::ObjectionStore(Mutex::new(objection::load_and_seed())))
         .manage(content::ContentStore(Mutex::new(content::load_all())))
+        .manage(creatorhub::ChSession::default())
+        .manage(creatorhub::PublishLock::default())
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
@@ -292,6 +295,12 @@ pub fn run() {
             wechat::wx_auto_config,
             wechat::wx_auto_status,
             wechat::wx_select,
+            creatorhub::ch_health,
+            creatorhub::ch_login,
+            creatorhub::ch_logout,
+            creatorhub::ch_accounts,
+            creatorhub::ch_publish,
+            creatorhub::ch_publish_status,
             content::content_topics,
             content::content_topic_save,
             content::content_topic_delete,

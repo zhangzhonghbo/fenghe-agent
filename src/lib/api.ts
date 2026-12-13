@@ -310,6 +310,37 @@ export const api = {
   contentProduce: (projectId: string) =>
     call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
   contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
+  // ===== CreatorHub 发布 =====
+  chLogin: (email: string, password: string, base?: string) =>
+    call<{ ok: boolean; authDisabled: boolean; message: string }>("ch_login", {
+      base: base ?? null, email, password,
+    }),
+  chLogout: () => call<void>("ch_logout"),
+  chHealth: (base?: string) =>
+    call<{ running: boolean; status: number; base: string; error?: string }>("ch_health", { base: base ?? null }),
+  chAccounts: (base?: string) =>
+    call<{ id: number; platform: string; nickname: string; loggedIn: boolean }[]>("ch_accounts", {
+      base: base ?? null,
+    }),
+  chPublish: (args: {
+    base?: string; accountId: number; platform: string; title: string;
+    desc: string; videoPath: string; topics?: string; runNow?: boolean;
+  }) =>
+    call<{ ok: boolean; taskId: number; platform: string; executed: boolean; message: string; result?: string }>(
+      "ch_publish",
+      {
+        base: args.base ?? null,
+        accountId: args.accountId,
+        platform: args.platform,
+        title: args.title,
+        desc: args.desc,
+        videoPath: args.videoPath,
+        topics: args.topics ?? null,
+        runNow: args.runNow ?? false,
+      },
+    ),
+  chPublishStatus: (base?: string, platform?: string) =>
+    call<unknown[]>("ch_publish_status", { base: base ?? null, platform: platform ?? null }),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 
