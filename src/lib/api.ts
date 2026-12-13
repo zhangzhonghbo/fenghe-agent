@@ -264,6 +264,18 @@ export const api = {
       hits: { title: string; score: number; snippet: string }[];
       verdict: string;
     }>("kb_test_reply", { question }),
+  // 异议库
+  objectionList: () =>
+    call<{ id: string; question: string; answer: string; category: string; hits: number; createdAt: string }[]>("objection_list"),
+  objectionSave: (item: {
+    id: string; question: string; answer: string; category: string; hits?: number; createdAt?: string;
+  }) => call<{ id: string; question: string; answer: string; category: string; hits: number; createdAt: string }[]>(
+    "objection_save", { item: { ...item, hits: item.hits ?? 0, createdAt: item.createdAt ?? "" } },
+  ),
+  objectionDelete: (id: string) =>
+    call<{ id: string; question: string; answer: string; category: string; hits: number; createdAt: string }[]>(
+      "objection_delete", { id },
+    ),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 

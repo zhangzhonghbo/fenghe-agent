@@ -633,11 +633,17 @@ pub async fn suggest_from_current(
     let query = if last_text.is_empty() { context.clone() } else { last_text.clone() };
     let kb_block = crate::kb::build_context_block(&items, &query, 1400);
 
+    // 异议库匹配（客户这句话像以前哪个刁难，参考当时怎么回的）
+    let obj_state = app.state::<crate::objection::ObjectionStore>();
+    let objections = obj_state.0.lock().unwrap().clone();
+    let obj_block = crate::objection::build_objection_block(&objections, &last_text);
+
     let kb_part = if kb_block.trim().is_empty() {
         "（知识库里没有匹配资料。这种情况一律不要编，按「我确认一下」处理。）".to_string()
     } else {
         format!("【可以用的事实资料】\n{kb_block}\n\n以上是唯一可信的信息来源。")
     };
+    let obj_part = if obj_block.trim().is_empty() { String::new() } else { format!("\n{obj_block}\n") };
 
     // 读取岗位智能体的指令（有则注入，无则用通用客服）
     let mut persona = String::new();
@@ -653,7 +659,7 @@ pub async fn suggest_from_current(
 
     let system = format!(
         "你是老板的私人回复助手。下面是老板和一个聊天对象的微信对话记录，你要帮老板起草**下一条**要发出去的消息。\n\
-         {persona}{kb_part}\n\n\
+         {persona}{kb_part}\n{obj_part}\n\
          【硬性规则，违反即失败】\n\
          1. 只能用资料里明确写到的信息。资料没写的一律回答「我确认下，稍后回复您」，绝不编造价格、时间、效果、案例。\n\
          2. 不承诺效果、不保证结果、不透露底价、不贬低同行、不提法律赔偿。\n\

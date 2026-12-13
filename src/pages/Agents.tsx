@@ -13,6 +13,7 @@ const WEEK_CN: Record<number, string> = { 1: "一", 2: "二", 3: "三", 4: "四"
 
 export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => void }) {
   const toast = useToast();
+  const [showHidden, setShowHidden] = useState(false);
   const [cards, setCards] = useState<AgentCard[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [editing, setEditing] = useState<AgentCard | null>(null);
@@ -249,8 +250,22 @@ export default function Agents({ onNavigate }: { onNavigate: (r: RouteKey) => vo
       )}
 
       {/* 卡片网格 */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-dim)" }}>
+          我的智能体（{cards.filter((a) => showHidden || !a.hidden).length}）
+        </span>
+        {cards.some((a) => a.hidden) && (
+          <button
+            className="btn ghost sm"
+            style={{ fontSize: 11.5 }}
+            onClick={() => setShowHidden((v) => !v)}
+          >
+            {showHidden ? "只显示常用的" : `显示全部（+${cards.filter((a) => a.hidden).length}）`}
+          </button>
+        )}
+      </div>
       <div className="agents-grid">
-        {cards.map((a) => (
+        {cards.filter((a) => showHidden || !a.hidden).map((a) => (
           <div key={a.id} className="agent-card" onClick={() => run(a)}>
             <div className="agent-card-emoji">{a.emoji}</div>
             <div className="agent-card-name">

@@ -24,6 +24,9 @@ pub struct AgentCard {
     pub workspace: String,
     /// 内置智能体不可删除
     pub builtin: bool,
+    /// 是否隐藏（不删数据，只是不在默认列表展示；给"当前用不上"的通用角色用）
+    #[serde(default)]
+    pub hidden: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -41,6 +44,7 @@ impl Default for AgentCard {
             system_extra: String::new(),
             workspace: "chat".into(),
             builtin: false,
+            hidden: false,
             created_at: String::new(),
             updated_at: String::new(),
         }
@@ -89,7 +93,7 @@ pub fn builtin_agents() -> Vec<AgentCard> {
             "【当前岗位：售前咨询】\n你的目标是让客户愿意先花 9.9 试一次入门课，不是一次成交 998。\n\
              策略顺序：先判断他是什么人（老板？同行？随便问？）→ 判断他真正卡在哪 → 用一句话点出他的问题（让他觉得你懂他）→ 再提 9.9 的门槛低。\n\
              禁止：一上来就报价 998、堆砌服务清单、说「我们的课程体系非常完善」这类空话。\n\
-             如果客户只是随口问价，不要急着推销，先反问一个具体问题（比如「您现在主要卡在哪个环节？」）。",
+             如果客户只是随口问价，不要急着推销，先反问一个具体问题（比如「您现在主要卡在哪个环节？」）。\n\n【参考话术（学这个语气）】\n客户：你们这个是干什么的？\n→ 一句话说清：帮老板看清局面、做对决策。不是算命，是一套拆问题的框架。\n→ 然后反问：\"您现在主要卡在哪件事？\"（不要接着介绍服务）\n\n客户：怎么收费？\n→ \"9.9 先听个框架，觉得对得上再聊后面的。您现在什么情况，我看看哪种更合适。\"",
         ),
         mk(
             "wx-objection",
@@ -104,7 +108,7 @@ pub fn builtin_agents() -> Vec<AgentCard> {
              客户在犹豫或嫌贵。核心原则：**绝不降价、绝不承诺效果、不贬低同行**。\n\
              化解顺序：先承认他的顾虑合理（不辩解）→ 把价格换算成单位成本（998 一年 = 每天 2.7 元）→ 给一个低门槛的下一步（9.9 先试试）。\n\
              如果他说「再想想」：不要追问「您还有什么顾虑」，改成给他一个具体的判断标准（「您先想想，您现在是缺方法还是缺决心？这两个对应的东西不一样」）。\n\
-             禁止说：限时优惠、最后名额、别人都买了。",
+             禁止说：限时优惠、最后名额、别人都买了。\n\n【参考话术（学这个语气）】\n客户：998 有点贵\n→ \"998 是一整年，摊下来一天 2.7 块。您先花 9.9 听听框架，觉得对得上再聊，不为推销花钱。\"\n\n客户：我先想想\n→ \"行。您先想想，您现在是缺方法，还是缺决心？这俩对应的东西不一样。\"（不追问顾虑）\n\n客户：别家更便宜\n→ \"可能有。我们这边主要是把您自己的局拆清楚，不太一样。您要不先看看 9.9 的内容？\"（不贬低同行）",
         ),
         mk(
             "wx-followup",
@@ -119,7 +123,7 @@ pub fn builtin_agents() -> Vec<AgentCard> {
              目标是把沉默客户重新激活，不是催单。\n\
              用「给东西」而不是「要东西」的方式开场：分享一条跟他之前聊的问题相关的观察/案例/判断。\n\
              禁止：在吗、考虑得怎么样、还有意向吗、催单话术、连续追问。\n\
-             如果对方没回应，就停止，不要连发。一条消息的价值在于他想回，不在于你发了。",
+             如果对方没回应，就停止，不要连发。一条消息的价值在于他想回，不在于你发了。\n\n【参考话术（学这个语气）】\n（对方沉默 3 天后重新开口）\n→ \"前两天看到一个跟您情况挺像的案例，老板也是现金流卡住，最后发现是应收结构问题。您那边后来怎么样？\"\n\n错误示范（禁止这样）：\n✗ \"在吗？\"\n✗ \"考虑得怎么样了？\"\n✗ \"还有意向吗？\"",
         ),
         mk(
             "wx-service",
@@ -134,7 +138,7 @@ pub fn builtin_agents() -> Vec<AgentCard> {
              客户已经付过钱，此时最重要的是**准确和效率**，不是销售技巧。\n\
              先直接回答问题（第一句就给答案），再补充必要说明。\n\
              如果知识库里没有明确信息，就说「我确认下，X 点前回复您」，并给出具体时间，不要含糊。\n\
-             禁止：重新推销、问「您还有其他问题吗」、客套话。",
+             禁止：重新推销、问「您还有其他问题吗」、客套话。\n\n【参考话术（学这个语气）】\n客户：课程在哪看？\n→ \"在小程序里，我发您链接。\"（第一句给答案，不加\"您好\"）\n\n客户：这个功能怎么用？\n→ \"点右上角设置，第二项就是。还不行的话我远程看下。\"\n\n信息不确定时：\n→ \"我确认下，半小时内回您。\"（给具体时间，不说\"尽快\"）",
         ),
         mk(
             "wx-advisor",
@@ -150,7 +154,7 @@ pub fn builtin_agents() -> Vec<AgentCard> {
              拆解框架：时间（什么时候做/不做）→ 方位（在哪做/往哪走）→ 势（大势允不允许）→ 人（资源托不托得住）。\n\
              顺序：先用一句话复述他的处境（证明你听懂了）→ 指出他可能没意识到的那个变量 → 给一个他今晚能做的具体动作。\n\
              禁止：直接下结论（「你应该XX」）、给鸡汤、承诺结果、说「这个要看具体情况」然后不给东西。\n\
-             注意：不出现占卜术语（吉凶/值符/开门），只讲结构化的推演。",
+             注意：不出现占卜术语（吉凶/值符/开门），只讲结构化的推演。\n\n【参考话术（学这个语气）】\n客户：我今年想扩，但不知道往哪扩\n→ \"先别急着定方向。您现在是现有客户还没做透，还是确实遇到天花板了？这两种情况，扩法完全不一样。\"\n\n客户：这个项目能不能接\n→ \"光看项目本身判断不了。您现在手上有几个人能腾出来？资金能撑多久？这两个定了，答案基本就出来了。\"\n（用时间/资源/大势三个变量拆，不给直接结论）",
         ),
 
         // ===== 内容生产岗位 =====
@@ -287,10 +291,39 @@ fn seed_builtins(existing: &mut Vec<AgentCard>) {
 }
 
 /// 启动时加载并种子内置智能体
+/// 当前业务用不上的通用角色（不是删除，只是默认收起）
+const HIDDEN_BUILTINS: &[&str] = &["ag-doc-writer", "ag-contract", "ag-data", "ag-coder", "ag-ppt"];
+
 pub fn load_all() -> Vec<AgentCard> {
     let mut items = load_from_disk();
     let before = items.len();
     seed_builtins(&mut items);
+    // 迁移：内置智能体的指令升级（新版 richer，覆盖旧版；用户自建的不动）
+    let fresh = builtin_agents();
+    let mut upgraded = false;
+    for a in items.iter_mut() {
+        if !a.builtin { continue; }
+        if let Some(n) = fresh.iter().find(|f| f.id == a.id) {
+            // 旧版特征：没有"参考话术"分段，说明是早期版本 → 用新版覆盖
+            let is_old = !a.system_extra.contains("参考话术") && n.system_extra.contains("参考话术");
+            if is_old {
+                a.system_extra = n.system_extra.clone();
+                a.description = n.description.clone();
+                upgraded = true;
+            }
+        }
+    }
+    if upgraded { let _ = save_to_disk(&items); }
+
+    // 迁移：把通用办公角色标为隐藏（保留数据，可随时取消隐藏）
+    let mut changed = false;
+    for a in items.iter_mut() {
+        if HIDDEN_BUILTINS.contains(&a.id.as_str()) && !a.hidden {
+            a.hidden = true;
+            changed = true;
+        }
+    }
+    if changed { let _ = save_to_disk(&items); }
     if items.len() != before || items.is_empty() {
         let _ = save_to_disk(&items);
     }

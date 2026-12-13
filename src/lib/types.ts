@@ -281,6 +281,8 @@ export interface AgentCard {
   /** office | devenv | chat */
   workspace: string;
   builtin: boolean;
+  /** 是否隐藏（用不上的通用角色默认收起） */
+  hidden?: boolean;
   createdAt: string;
   updatedAt: string;
 }

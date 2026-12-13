@@ -51,6 +51,10 @@ export default function WeChatReply() {
   const [agents, setAgents] = useState<{ id: string; name: string; emoji: string; systemExtra?: string }[]>([]);
   const [agentId, setAgentId] = useState("wx-presale");
   const [showAgents, setShowAgents] = useState(false);
+  const [showObj, setShowObj] = useState(false);
+  const [objList, setObjList] = useState<{ id: string; question: string; answer: string; category: string; hits: number }[]>([]);
+  const [objQ, setObjQ] = useState("");
+  const [objA, setObjA] = useState("");
   const timer = useRef<number | null>(null);
 
   const [autoRunning, setAutoRunning] = useState(false);
@@ -98,6 +102,7 @@ export default function WeChatReply() {
   }, []);
 
   useEffect(() => {
+    api.objectionList().then(setObjList).catch(() => {});
     api.agentCardList()
       .then((list) => setAgents((list ?? []).filter((a) => a.id.startsWith("wx-"))))
       .catch(() => {});
@@ -256,6 +261,19 @@ export default function WeChatReply() {
             {engineLabel}
           </span>
           <button
+            onClick={() => setShowObj((v) => !v)}
+            className="flex items-center gap-1 rounded-lg"
+            style={{
+              padding: "4px 10px", fontSize: 11.5,
+              background: showObj ? "var(--accent-soft)" : "transparent",
+              color: showObj ? "var(--accent)" : "var(--muted)",
+              border: "1px solid var(--line)",
+            }}
+            title="客户刁难问题的标准应对"
+          >
+            <ShieldAlert size={12} /> 异议库 {objList.length > 0 && `(${objList.length})`}
+          </button>
+          <button
             onClick={() => refresh(false)}
             className="flex items-center justify-center rounded-lg"
             style={{ width: 30, height: 30, border: "1px solid var(--line)", color: "var(--muted)" }}
@@ -285,6 +303,73 @@ export default function WeChatReply() {
       )}
       {status?.trusted && !status.wechatRunning && (
         <Tip color="var(--danger)" title="微信没有在运行" desc="请先打开微信并登录。" />
+      )}
+
+      {/* 异议库抽屉 */}
+      {showObj && (
+        <div
+          className="shrink-0 px-5 py-3"
+          style={{ background: "var(--surface-2)", borderBottom: "1px solid var(--line)", maxHeight: 260, overflowY: "auto" }}
+        >
+          <div className="flex items-center gap-2 mb-2">
+            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>异议库</span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>客户刁难时 AI 会参考这里的答案</span>
+          </div>
+          <div className="flex gap-2 mb-2">
+            <input
+              value={objQ}
+              onChange={(e) => setObjQ(e.target.value)}
+              placeholder="客户的话，例如：太贵了"
+              style={{ flex: 1, padding: "6px 10px", fontSize: 12, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }}
+            />
+            <input
+              value={objA}
+              onChange={(e) => setObjA(e.target.value)}
+              placeholder="你的标准回复"
+              style={{ flex: 1.4, padding: "6px 10px", fontSize: 12, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }}
+            />
+            <button
+              className="btn primary sm"
+              disabled={!objQ.trim() || !objA.trim()}
+              onClick={async () => {
+                try {
+                  const list = await api.objectionSave({ id: "", question: objQ.trim(), answer: objA.trim(), category: "其他" });
+                  setObjList(list);
+                  setObjQ(""); setObjA("");
+                  toast("ok", "已加入异议库");
+                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+              }}
+            >
+              添加
+            </button>
+          </div>
+          <div className="flex flex-col gap-1">
+            {objList.length === 0 && <span style={{ fontSize: 12, color: "var(--faint)" }}>还没有异议条目</span>}
+            {objList.map((o) => (
+              <div
+                key={o.id}
+                className="flex items-start gap-2 rounded-lg"
+                style={{ padding: "6px 10px", background: "var(--surface)", border: "1px solid var(--line)" }}
+              >
+                <span style={{ padding: "0 6px", fontSize: 10, fontWeight: 700, borderRadius: 4, background: "var(--accent-soft)", color: "var(--accent)", flexShrink: 0 }}>
+                  {o.category}
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>{o.question}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 1 }}>{o.answer}</div>
+                </div>
+                <button
+                  onClick={async () => {
+                    try { setObjList(await api.objectionDelete(o.id)); } catch { /* ignore */ }
+                  }}
+                  style={{ color: "var(--faint)", flexShrink: 0 }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* 主体 */}

@@ -12,6 +12,7 @@ mod preview;
 mod replyassist;
 mod wechat;
 mod localmodel;
+mod objection;
 mod devenv;
 mod error;
 mod llm;
@@ -212,6 +213,7 @@ pub fn run() {
         .manage(replyassist::ReplyStore::default())
         .manage(wechat::WxLock::default())
         .manage(wechat::AutoState::default())
+        .manage(objection::ObjectionStore(Mutex::new(objection::load_and_seed())))
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
         .manage(agents::AgentCardStore(Mutex::new(agents::load_all())))
         .manage(schedules::ScheduleStore(Mutex::new(schedules::load_all())))
@@ -288,6 +290,9 @@ pub fn run() {
             wechat::wx_auto_config,
             wechat::wx_auto_status,
             wechat::wx_select,
+            objection::objection_list,
+            objection::objection_save,
+            objection::objection_delete,
             // 回复助手
             replyassist::reply_assist_generate,
             replyassist::reply_assist_save,
