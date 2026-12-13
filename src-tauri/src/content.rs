@@ -718,11 +718,19 @@ pub async fn content_publish_pack(
     }
     .ok_or_else(|| AppError::Message("找不到该项目".into()))?;
 
-    if project.lines.len() != 4 {
-        return Err(AppError::Message("口播稿不完整".into()));
-    }
+    // 文案可能缺失（老项目没存）→ 用标题兜底，保证发布包永远可用
+    let lines: Vec<String> = if project.lines.len() == 4 {
+        project.lines.clone()
+    } else if project.lines.is_empty() {
+        vec![project.title.clone(), String::new(), String::new(), String::new()]
+    } else {
+        let mut l = project.lines.clone();
+        while l.len() < 4 { l.push(String::new()); }
+        l.truncate(4);
+        l
+    };
 
-    let full_text = project.lines.join("");
+    let full_text = lines.iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join("");
     let first_sentence = full_text
         .split(['。', '！', '？', '，'])
         .next()
@@ -740,7 +748,12 @@ pub async fn content_publish_pack(
     let cut = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
 
     // 描述 = 完整口播稿（分段换行，手机上更好读）
-    let desc = project.lines.join("\n\n");
+    let desc = lines
+        .iter()
+        .filter(|x| !x.trim().is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n\n");
 
     // 话题标签：从标题+选题里提词，再加固定池
     let mut tags: Vec<String> = Vec::new();
@@ -839,11 +852,16 @@ pub fn content_export_pack(project_id: String) -> AppResult<String> {
         let _ = std::fs::copy(&src_cover, out_dir.join(format!("{}_封面.png", sanitize(&p.title))));
     }
 
-    // 文案
-    let full = p.lines.join("");
+    // 文案（老项目可能没存，用标题兜底）
+    let safe_lines: Vec<String> = if p.lines.is_empty() {
+        vec![p.title.clone()]
+    } else {
+        p.lines.clone()
+    };
+    let full = safe_lines.join("");
     let first = full.split(['。', '！', '？', '，']).next().unwrap_or(&p.title).to_string();
     let title = if p.title.chars().count() <= 16 { p.title.clone() } else { first };
-    let desc = p.lines.join("\n\n");
+    let desc = safe_lines.join("\n\n");
     let mut tags = Vec::new();
     for kw in ["现金流", "决策", "老板", "经营", "创业", "管理", "战略", "危机"] {
         if full.contains(kw) || p.title.contains(kw) { tags.push(format!("#{kw}")); }
@@ -932,12 +950,40 @@ pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_
     let mut d = state.0.lock().unwrap();
     let existing_slugs: Vec<String> = d.projects.iter().map(|p| p.slug.clone()).collect();
     let mut imported: Vec<String> = Vec::new();
+    let mut updated: usize = 0;
 
     let rd = std::fs::read_dir(&root).map_err(|e| AppError::Message(format!("读取目录失败: {e}")))?;
     for entry in rd.flatten() {
         if !entry.path().is_dir() { continue; }
         let slug = entry.file_name().to_string_lossy().to_string();
-        if existing_slugs.contains(&slug) { continue; }
+
+        // 已存在：只补全缺失的字段（老项目当初没存文案）
+        if existing_slugs.contains(&slug) {
+            let video = entry.path().join("renders/video-vertical.mp4");
+            if !video.exists() { continue; }
+            let lines = read_project_lines(&entry.path());
+            if let Some(existing) = d.projects.iter_mut().find(|x| x.slug == slug) {
+                let mut changed = false;
+                if existing.lines.is_empty() && !lines.is_empty() {
+                    existing.lines = lines;
+                    changed = true;
+                }
+                if existing.video_path.is_empty() {
+                    existing.video_path = video.to_string_lossy().to_string();
+                    changed = true;
+                }
+                if existing.status != "ready" && video.exists() {
+                    existing.status = "ready".into();
+                    changed = true;
+                }
+                if existing.duration <= 0.0 {
+                    let (dur, _) = probe_media(&video);
+                    if dur > 0.0 { existing.duration = dur; changed = true; }
+                }
+                if changed { updated += 1; }
+            }
+            continue;
+        }
 
         let video = entry.path().join("renders/video-vertical.mp4");
         if !video.exists() { continue; }
@@ -945,13 +991,15 @@ pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_
         // 尝试从 script.md 或 brand.json 里读标题
         let title = read_project_title(&entry.path()).unwrap_or_else(|| slug.clone());
         let (dur, _) = probe_media(&video);
+        // 关键：把口播稿也读进来，否则发布包拿不到文案
+        let lines = read_project_lines(&entry.path());
 
         d.projects.push(ContentProject {
             id: format!("cp-{}", uuid::Uuid::new_v4().simple()),
             topic_id: String::new(),
             slug: slug.clone(),
             title,
-            lines: vec![],
+            lines,
             frames: serde_json::json!([]),
             video_path: video.to_string_lossy().to_string(),
             duration: dur,
@@ -980,7 +1028,7 @@ pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_
         }
     }
 
-    if !imported.is_empty() || fixed > 0 {
+    if !imported.is_empty() || fixed > 0 || updated > 0 {
         save_all(&d)?;
     }
 
@@ -988,7 +1036,45 @@ pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_
         "imported": imported.len(),
         "slugs": imported,
         "fixedStuck": fixed,
+        "updated": updated,
     }))
+}
+
+/// 从项目目录读 4 段口播稿（brand.json 优先，其次 script.md）
+fn read_project_lines(dir: &std::path::Path) -> Vec<String> {
+    // 1) brand.json 的 script.lines
+    if let Ok(txt) = std::fs::read_to_string(dir.join("brand.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+            if let Some(arr) = v.pointer("/script/lines").and_then(|x| x.as_array()) {
+                let lines: Vec<String> = arr
+                    .iter()
+                    .filter_map(|l| l.get("text").and_then(|t| t.as_str()).map(String::from))
+                    .collect();
+                if !lines.is_empty() {
+                    return lines;
+                }
+            }
+        }
+    }
+    // 2) script.md：取正文段落（跳过标题/加粗行）
+    if let Ok(txt) = std::fs::read_to_string(dir.join("script.md")) {
+        let mut out: Vec<String> = Vec::new();
+        for line in txt.lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') || t.starts_with('>') || t.starts_with('|')
+                || t.starts_with('-') || t.starts_with('*') || t.starts_with("**") {
+                continue;
+            }
+            if t.chars().count() >= 20 {
+                out.push(t.to_string());
+                if out.len() == 4 { break; }
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    Vec::new()
 }
 
 /// 从项目目录推断标题
@@ -1011,4 +1097,29 @@ fn read_project_title(dir: &std::path::Path) -> Option<String> {
         }
     }
     None
+}
+
+
+/// 用系统默认播放器打开视频
+#[tauri::command]
+pub fn content_open_video(path: String) -> AppResult<()> {
+    let p = std::path::PathBuf::from(&path);
+    if !p.exists() {
+        return Err(AppError::Message(format!("视频文件不存在：{path}")));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&p)
+            .status()
+            .map_err(|e| AppError::Message(format!("打开视频失败: {e}")))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .status()
+            .map_err(|e| AppError::Message(format!("打开视频失败: {e}")))?;
+    }
+    Ok(())
 }

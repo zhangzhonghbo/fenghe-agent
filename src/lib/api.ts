@@ -322,6 +322,7 @@ export const api = {
     }>("content_publish_pack", { projectId }),
   contentExportPack: (projectId: string) => call<string>("content_export_pack", { projectId }),
   contentRevealPath: (path: string) => call<void>("content_reveal_path", { path }),
+  contentOpenVideo: (path: string) => call<void>("content_open_video", { path }),
   // ===== CreatorHub 发布 =====
   chLogin: (email: string, password: string, base?: string) =>
     call<{ ok: boolean; authDisabled: boolean; message: string }>("ch_login", {

@@ -536,27 +536,46 @@ export default function ContentFactory() {
                   ) : (
                     <div className="flex flex-col gap-2">
                       {projects.filter((p) => p.status === "ready").map((p) => (
-                        <button
+                        <div
                           key={p.id}
-                          onClick={async () => {
-                            setPackBusy(true);
-                            try {
-                              const r = await api.contentPublishPack(p.id);
-                              setPack({ ...r, projectId: p.id });
-                            } catch (e) {
-                              toast("error", e instanceof Error ? e.message : String(e));
-                            } finally { setPackBusy(false); }
-                          }}
-                          disabled={packBusy}
-                          className="flex items-center gap-3 rounded-xl px-4 py-3 text-left"
+                          className="flex items-center gap-3 rounded-xl px-4 py-3"
                           style={{ background: "var(--surface)", border: "1px solid var(--line)" }}
                         >
                           <Clapperboard size={16} style={{ color: "var(--accent)" }} />
-                          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)", flex: 1 }}>
-                            {p.title}
-                          </span>
-                          <ChevronRight size={14} style={{ color: "var(--faint)" }} />
-                        </button>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="truncate" style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>
+                              {p.title}
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--faint)" }}>
+                              {p.slug}{p.duration > 0 ? ` · ${p.duration.toFixed(1)}秒` : ""}
+                              {!p.videoPath ? " · ⚠ 无视频文件" : ""}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => api.contentOpenVideo(p.videoPath).catch((e) => toast("error", e instanceof Error ? e.message : String(e)))}
+                            disabled={!p.videoPath}
+                            className="flex items-center gap-1 rounded-lg"
+                            style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: p.videoPath ? "var(--text-dim)" : "var(--faint)" }}
+                          >
+                            <ExternalLink size={11} /> 播放
+                          </button>
+                          <button
+                            onClick={async () => {
+                              setPackBusy(true);
+                              try {
+                                const r = await api.contentPublishPack(p.id);
+                                setPack({ ...r, projectId: p.id });
+                              } catch (e) {
+                                toast("error", e instanceof Error ? e.message : String(e));
+                              } finally { setPackBusy(false); }
+                            }}
+                            disabled={packBusy}
+                            className="flex items-center gap-1 rounded-lg"
+                            style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--accent)", color: "#fff" }}
+                          >
+                            生成发布包 <ChevronRight size={11} />
+                          </button>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -600,11 +619,19 @@ export default function ContentFactory() {
                         <Download size={12} /> 打包（视频+封面+文案）
                       </button>
                       <button
+                        onClick={() => api.contentOpenVideo(pack.videoPath).catch((e) => toast("error", e instanceof Error ? e.message : String(e)))}
+                        disabled={!pack.videoExists}
+                        className="flex items-center gap-1.5 rounded-lg"
+                        style={{ padding: "6px 12px", fontSize: 12, border: "1px solid var(--line)", color: "var(--text-dim)" }}
+                      >
+                        <ExternalLink size={12} /> 播放视频
+                      </button>
+                      <button
                         onClick={() => api.contentRevealPath(pack.videoPath).catch(() => {})}
                         className="flex items-center gap-1.5 rounded-lg"
                         style={{ padding: "6px 12px", fontSize: 12, border: "1px solid var(--line)", color: "var(--muted)" }}
                       >
-                        <ExternalLink size={12} /> 在访达中显示
+                        <FileText size={12} /> 访达
                       </button>
                     </div>
                   </div>

@@ -315,6 +315,7 @@ pub fn run() {
             content::content_publish_pack,
             content::content_export_pack,
             content::content_reveal_path,
+            content::content_open_video,
             objection::objection_list,
             objection::objection_save,
             objection::objection_delete,
