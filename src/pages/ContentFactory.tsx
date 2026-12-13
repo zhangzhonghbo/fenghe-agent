@@ -56,6 +56,13 @@ export default function ContentFactory() {
   const [needLogin, setNeedLogin] = useState(false);
   const [chEmail, setChEmail] = useState("");
   const [chPwd, setChPwd] = useState("");
+  const [pack, setPack] = useState<{
+    videoPath: string; videoExists: boolean; coverPath: string | null;
+    duration: number; sizeMb: number; titles: Record<string, string>;
+    desc: string; topics: string; clipboardText: string;
+  } | null>(null);
+  const [packBusy, setPackBusy] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const unlisten = useRef<null | (() => void)>(null);
 
   const load = useCallback(async () => {
@@ -485,211 +492,211 @@ export default function ContentFactory() {
           </>
         )}
 
-        {/* ③ 分发台 */}
+        {/* ③ 发布包（推荐路径） */}
         {tab === "publish" && (
           <>
             <div className="flex items-center gap-3 px-5 py-3 shrink-0" style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>分发台</span>
-              <span className="flex items-center gap-1" style={{ fontSize: 11.5, color: chOk ? "var(--ok)" : "var(--danger)" }}>
-                <span style={{ width: 6, height: 6, borderRadius: 3, background: "currentColor" }} />
-                {chOk === null ? "检测中…" : chOk ? `CreatorHub 已连接（${accounts.length} 个账号）` : "CreatorHub 未启动"}
+              <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>发布包</span>
+              <span style={{ fontSize: 11.5, color: "var(--faint)" }}>
+                视频 + 文案打包好，传到手机直接发（手机端流量更好，零风险）
               </span>
-              <button onClick={checkCh} className="flex items-center gap-1 rounded-lg" style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
-                <RefreshCw size={11} /> 重连
-              </button>
             </div>
 
-            {!chOk && (
-              <div className="mx-5 mt-3 rounded-lg px-3 py-2.5" style={{ background: "rgba(229,72,77,.06)", border: "1px solid rgba(229,72,77,.2)" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--danger)", marginBottom: 2 }}>需要先启动 CreatorHub</div>
-                <div style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.8 }}>
-                  在终端运行：<code style={{ background: "var(--surface-3)", padding: "1px 6px", borderRadius: 4 }}>~/creatorhub/start-mac.sh</code>
-                  <br />然后在 CreatorHub 里扫码登录抖音/小红书/视频号账号，再回来点「重连」。
-                  {chMsg && <><br /><span style={{ color: "var(--faint)" }}>{chMsg}</span></>}
-                </div>
-              </div>
-            )}
-
-            {needLogin && (
-              <div className="mx-5 mt-3 rounded-lg px-3 py-3" style={{ background: "var(--accent-soft)", border: "1px solid var(--accent-line)" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--accent)", marginBottom: 6 }}>
-                  需要登录 CreatorHub
-                </div>
-                <div className="flex gap-2">
-                  <input value={chEmail} onChange={(e) => setChEmail(e.target.value)} placeholder="邮箱"
-                    style={{ flex: 1, padding: "6px 10px", fontSize: 12, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }} />
-                  <input value={chPwd} onChange={(e) => setChPwd(e.target.value)} type="password" placeholder="密码"
-                    style={{ flex: 1, padding: "6px 10px", fontSize: 12, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }} />
-                  <button
-                    onClick={async () => {
-                      try {
-                        const r = await api.chLogin(chEmail, chPwd);
-                        toast("ok", r.message);
-                        setTimeout(checkCh, 500);
-                      } catch (e) {
-                        toast("error", e instanceof Error ? e.message : String(e));
-                      }
-                    }}
-                    style={{ padding: "6px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", borderRadius: 8 }}
-                  >
-                    登录
-                  </button>
-                </div>
-                <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 6 }}>
-                  就是你在 CreatorHub 网页里注册的那个账号
-                </div>
-              </div>
-            )}
-
             <div className="flex-1 overflow-y-auto px-5 py-4">
-              {/* 账号选择 */}
-              <div className="mb-4 rounded-xl p-3.5" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)", marginBottom: 8 }}>发布到哪个账号</div>
-                {accounts.length === 0 ? (
-                  <div style={{ fontSize: 12, color: "var(--faint)" }}>
-                    {chOk ? "CreatorHub 里还没有登录的账号，去那边扫码登录" : "—"}
+              {/* 选成片 */}
+              {!pack ? (
+                <>
+                  <div className="mb-2" style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>
+                    选一条成片
                   </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {accounts.map((a) => {
-                      const on = pickedAccount === a.id;
-                      const label = { douyin: "抖音", xhs: "小红书", shipinhao: "视频号", kuaishou: "快手", toutiao: "头条" }[a.platform] ?? a.platform;
-                      return (
+                  {projects.filter((p) => p.status === "ready").length === 0 ? (
+                    <p className="py-12 text-center" style={{ fontSize: 12.5, color: "var(--faint)" }}>
+                      还没有成片，先去生产台出片
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {projects.filter((p) => p.status === "ready").map((p) => (
                         <button
-                          key={a.id}
-                          onClick={() => setPickedAccount(a.id)}
-                          className="rounded-lg"
-                          style={{
-                            padding: "6px 12px", fontSize: 12,
-                            background: on ? "var(--accent-soft)" : "var(--surface-2)",
-                            color: on ? "var(--accent)" : "var(--text-dim)",
-                            border: `1px solid ${on ? "var(--accent-line)" : "var(--line)"}`,
-                            fontWeight: on ? 700 : 500,
+                          key={p.id}
+                          onClick={async () => {
+                            setPackBusy(true);
+                            try {
+                              const r = await api.contentPublishPack(p.id);
+                              setPack(r);
+                            } catch (e) {
+                              toast("error", e instanceof Error ? e.message : String(e));
+                            } finally { setPackBusy(false); }
                           }}
+                          disabled={packBusy}
+                          className="flex items-center gap-3 rounded-xl px-4 py-3 text-left"
+                          style={{ background: "var(--surface)", border: "1px solid var(--line)" }}
                         >
-                          {label} · {a.nickname || `#${a.id}`}
-                          {!a.loggedIn && <span style={{ color: "var(--danger)", marginLeft: 4 }}>未登录</span>}
+                          <Clapperboard size={16} style={{ color: "var(--accent)" }} />
+                          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)", flex: 1 }}>
+                            {p.title}
+                          </span>
+                          <ChevronRight size={14} style={{ color: "var(--faint)" }} />
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 选成片 + 文案 */}
-              <div className="mb-4 rounded-xl p-3.5" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)", marginBottom: 8 }}>发哪条成片</div>
-                {projects.filter((p) => p.status === "ready").length === 0 ? (
-                  <div style={{ fontSize: 12, color: "var(--faint)" }}>还没有成片，先去生产台出片</div>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap gap-2 mb-3">
-                      {projects.filter((p) => p.status === "ready").map((p) => {
-                        const on = pubProject === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            onClick={() => { setPubProject(p.id); setPubDesc(p.lines.slice(1).join("") || p.title); }}
-                            className="rounded-lg text-left"
-                            style={{
-                              padding: "6px 12px", fontSize: 12,
-                              background: on ? "var(--accent-soft)" : "var(--surface-2)",
-                              color: on ? "var(--accent)" : "var(--text-dim)",
-                              border: `1px solid ${on ? "var(--accent-line)" : "var(--line)"}`,
-                              fontWeight: on ? 700 : 500, maxWidth: 260,
-                            }}
-                          >
-                            <span className="truncate block">{p.title}</span>
-                          </button>
-                        );
-                      })}
+                      ))}
                     </div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)", marginBottom: 6 }}>发布文案</div>
-                    <textarea
-                      value={pubDesc}
-                      onChange={(e) => setPubDesc(e.target.value)}
-                      rows={3}
-                      placeholder="视频描述/文案（会作为发布时的说明）"
-                      style={{ width: "100%", padding: "7px 10px", fontSize: 12.5, lineHeight: 1.6, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none", resize: "vertical" }}
-                    />
-                  </>
-                )}
-              </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 mb-3">
+                    <button onClick={() => setPack(null)} className="flex items-center gap-1" style={{ fontSize: 12, color: "var(--muted)" }}>
+                      ← 换一条
+                    </button>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{pack.titles.douyin}</span>
+                    <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                      {pack.duration ? `${pack.duration.toFixed(1)}秒 · ` : ""}{pack.sizeMb}MB
+                    </span>
+                  </div>
 
-              {/* 安全提示 + 发布 */}
-              <div className="flex items-start gap-2 rounded-lg px-3 py-2.5 mb-3" style={{ background: "rgba(217,138,0,.06)", border: "1px solid rgba(217,138,0,.2)" }}>
-                <AlertCircle size={13} style={{ color: "var(--warn)", marginTop: 2, flexShrink: 0 }} />
-                <div style={{ fontSize: 11.5, lineHeight: 1.8, color: "var(--text-dim)" }}>
-                  <b style={{ color: "var(--warn)" }}>一次只发一条、一个平台。</b>
-                  发布间隔 8-20 秒随机，模拟人工。失败立即停止，不重试轰炸。
-                  <br />平台自动化发布属灰区，账号风险自负，建议先只发视频号试。
-                </div>
-              </div>
+                  {/* 视频与封面 */}
+                  <div className="rounded-xl p-3.5 mb-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>① 视频文件</span>
+                      {pack.videoExists
+                        ? <span style={{ fontSize: 11, color: "var(--ok)" }}>✓ 已就绪</span>
+                        : <span style={{ fontSize: 11, color: "var(--danger)" }}>⚠ 文件缺失</span>}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={async () => {
+                          try {
+                            const dir = await api.contentExportPack(pack.videoPath.split("/renders/")[0].split("/").pop() ?? "");
+                            toast("ok", `发布包已生成：${dir}`);
+                            await api.contentRevealPath(dir);
+                          } catch (e) {
+                            const msg = e instanceof Error ? e.message : String(e);
+                            toast("error", msg);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg"
+                        style={{ padding: "6px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff" }}
+                      >
+                        <Download size={12} /> 打包（视频+封面+文案）
+                      </button>
+                      <button
+                        onClick={() => api.contentRevealPath(pack.videoPath).catch(() => {})}
+                        className="flex items-center gap-1.5 rounded-lg"
+                        style={{ padding: "6px 12px", fontSize: 12, border: "1px solid var(--line)", color: "var(--muted)" }}
+                      >
+                        <ExternalLink size={12} /> 在访达中显示
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={async () => {
-                    if (!pubProject || !pickedAccount) {
-                      toast("error", "先选账号和成片");
-                      return;
-                    }
-                    const proj = projects.find((p) => p.id === pubProject);
-                    if (!proj?.videoPath) {
-                      toast("error", "这条成片没有视频文件");
-                      return;
-                    }
-                    setPubBusy(true);
-                    try {
-                      const acc = accounts.find((a) => a.id === pickedAccount);
-                      const r = await api.chPublish({
-                        accountId: pickedAccount,
-                        platform: acc?.platform ?? "",
-                        title: proj.title,
-                        desc: pubDesc,
-                        videoPath: proj.videoPath,
-                        runNow: true,
-                      });
-                      toast("ok", r.message || "已提交发布");
-                    } catch (e) {
-                      toast("error", e instanceof Error ? e.message : String(e));
-                    } finally {
-                      setPubBusy(false);
-                    }
-                  }}
-                  disabled={pubBusy || !chOk || !pubProject || !pickedAccount}
-                  className="flex items-center gap-2 rounded-lg"
-                  style={{
-                    padding: "8px 18px", fontSize: 13, fontWeight: 700,
-                    background: "var(--accent)", color: "#fff",
-                    opacity: pubBusy || !chOk ? 0.5 : 1,
-                  }}
-                >
-                  {pubBusy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                  {pubBusy ? "发布中…" : "发布"}
-                </button>
-                <button
-                  onClick={async () => {
-                    if (!pubProject || !pickedAccount) return;
-                    const proj = projects.find((p) => p.id === pubProject);
-                    if (!proj?.videoPath) return;
-                    try {
-                      const acc = accounts.find((a) => a.id === pickedAccount);
-                      const r = await api.chPublish({
-                        accountId: pickedAccount, platform: acc?.platform ?? "",
-                        title: proj.title, desc: pubDesc, videoPath: proj.videoPath, runNow: false,
-                      });
-                      toast("ok", `已建任务 #${r.taskId}，去 CreatorHub 确认后执行`);
-                    } catch (e) {
-                      toast("error", e instanceof Error ? e.message : String(e));
-                    }
-                  }}
-                  disabled={!chOk || !pubProject || !pickedAccount}
-                  className="rounded-lg"
-                  style={{ padding: "8px 14px", fontSize: 12, border: "1px solid var(--line-strong)", color: "var(--text-dim)", opacity: chOk ? 1 : 0.5 }}
-                >
-                  只建任务不执行
-                </button>
-              </div>
+                  {/* 平台标题 */}
+                  <div className="rounded-xl p-3.5 mb-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)", marginBottom: 8 }}>
+                      ② 标题（已按平台长度切好）
+                    </div>
+                    {[["douyin", "抖音"], ["xhs", "小红书"], ["shipinhao", "视频号"]].map(([k, label]) => (
+                      <div key={k} className="flex items-center gap-2 mb-1.5">
+                        <span style={{ width: 52, fontSize: 11.5, color: "var(--muted)" }}>{label}</span>
+                        <span style={{ flex: 1, fontSize: 12.5, color: "var(--text)" }}>{pack.titles[k]}</span>
+                        <button
+                          onClick={() => { navigator.clipboard.writeText(pack.titles[k]); toast("ok", "已复制"); }}
+                          style={{ fontSize: 11, color: "var(--accent)" }}
+                        >
+                          复制
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* 文案 */}
+                  <div className="rounded-xl p-3.5 mb-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>③ 描述文案</span>
+                      <button
+                        onClick={() => { navigator.clipboard.writeText(pack.desc); toast("ok", "文案已复制"); }}
+                        className="ml-auto flex items-center gap-1"
+                        style={{ fontSize: 11, color: "var(--accent)" }}
+                      >
+                        <FileText size={11} /> 复制全文
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 12, lineHeight: 1.75, color: "var(--text)", whiteSpace: "pre-wrap", maxHeight: 150, overflowY: "auto" }}>
+                      {pack.desc}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <span style={{ fontSize: 11.5, color: "var(--muted)" }}>话题</span>
+                      <span style={{ fontSize: 11.5, color: "var(--accent)" }}>{pack.topics}</span>
+                    </div>
+                  </div>
+
+                  {/* 一键复制全部 */}
+                  <button
+                    onClick={() => { navigator.clipboard.writeText(pack.clipboardText); toast("ok", "标题+文案+话题已全部复制"); }}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg mb-4"
+                    style={{ padding: "9px 0", fontSize: 13, fontWeight: 700, background: "var(--ok)", color: "#fff" }}
+                  >
+                    <FileText size={14} /> 一键复制全部（标题+文案+话题）
+                  </button>
+
+                  {/* 步骤提示 */}
+                  <div className="rounded-lg px-3 py-2.5" style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+                    <div style={{ fontSize: 11.5, lineHeight: 1.9, color: "var(--text-dim)" }}>
+                      <b>发布步骤</b><br />
+                      1. 点上面「打包」，生成含视频+封面+文案的文件夹<br />
+                      2. AirDrop 或微信「文件传输助手」把视频传到手机<br />
+                      3. 打开抖音 App → 发布 → 选视频 → 粘贴文案<br />
+                      <span style={{ color: "var(--ok)" }}>手机端发布的初始推荐权重比网页端高</span>
+                    </div>
+                  </div>
+
+                  {/* 高级：CreatorHub 自动发布 */}
+                  <div className="mt-4">
+                    <button
+                      onClick={() => setShowAdvanced((v) => !v)}
+                      className="flex items-center gap-1"
+                      style={{ fontSize: 11.5, color: "var(--faint)" }}
+                    >
+                      <ChevronRight size={11} style={{ transform: showAdvanced ? "rotate(90deg)" : "none", transition: ".15s" }} />
+                      高级：自动发布（需 CreatorHub，有账号风险）
+                    </button>
+                    {showAdvanced && (
+                      <div className="mt-2 rounded-lg px-3 py-3" style={{ background: "rgba(229,72,77,.05)", border: "1px solid rgba(229,72,77,.2)" }}>
+                        <div style={{ fontSize: 11.5, lineHeight: 1.9, color: "var(--text-dim)", marginBottom: 8 }}>
+                          自动发布通过浏览器自动化实现，<b style={{ color: "var(--danger)" }}>不属于推荐方式</b>。
+                          需要另装 CreatorHub 并扫码登录各平台账号，且账号存在被判定异常的风险。
+                        </div>
+                        <div className="flex items-center gap-2 mb-2">
+                          <span style={{ fontSize: 11.5, color: chOk ? "var(--ok)" : "var(--danger)" }}>
+                            {chOk === null ? "检测中…" : chOk ? `CreatorHub 已连接（${accounts.length} 账号）` : "CreatorHub 未运行"}
+                          </span>
+                          <button onClick={checkCh} style={{ fontSize: 11, color: "var(--accent)" }}>重连</button>
+                        </div>
+                        {!chOk && (
+                          <div style={{ fontSize: 11, color: "var(--faint)", lineHeight: 1.8 }}>
+                            终端运行 <code style={{ background: "var(--surface-3)", padding: "1px 5px", borderRadius: 3 }}>~/creatorhub/start-mac.sh</code> 启动
+                          </div>
+                        )}
+                        {needLogin && (
+                          <div className="flex gap-2 mt-2">
+                            <input value={chEmail} onChange={(e) => setChEmail(e.target.value)} placeholder="邮箱"
+                              style={{ flex: 1, padding: "5px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }} />
+                            <input value={chPwd} onChange={(e) => setChPwd(e.target.value)} type="password" placeholder="密码"
+                              style={{ flex: 1, padding: "5px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }} />
+                            <button
+                              onClick={async () => {
+                                try { toast("ok", (await api.chLogin(chEmail, chPwd)).message); setTimeout(checkCh, 500); }
+                                catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                              }}
+                              style={{ padding: "5px 12px", fontSize: 11.5, background: "var(--accent)", color: "#fff", borderRadius: 6 }}
+                            >
+                              登录
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </>
         )}

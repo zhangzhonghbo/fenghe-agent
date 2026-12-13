@@ -310,6 +310,16 @@ export const api = {
   contentProduce: (projectId: string) =>
     call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
   contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
+  contentPublishPack: (projectId: string) =>
+    call<{
+      projectId: string; slug: string; title: string;
+      videoPath: string; videoExists: boolean; coverPath: string | null;
+      duration: number; sizeMb: number;
+      titles: Record<string, string>;
+      desc: string; topics: string; clipboardText: string;
+    }>("content_publish_pack", { projectId }),
+  contentExportPack: (projectId: string) => call<string>("content_export_pack", { projectId }),
+  contentRevealPath: (path: string) => call<void>("content_reveal_path", { path }),
   // ===== CreatorHub 发布 =====
   chLogin: (email: string, password: string, base?: string) =>
     call<{ ok: boolean; authDisabled: boolean; message: string }>("ch_login", {

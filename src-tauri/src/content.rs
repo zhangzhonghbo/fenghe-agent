@@ -700,3 +700,220 @@ pub async fn content_generate_script(
 
     Ok(project)
 }
+
+// ==================== 发布包（推荐路径：零风险）====================
+
+/// 生成发布包：按平台切好的标题 + 描述 + 话题标签
+#[tauri::command]
+pub async fn content_publish_pack(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> AppResult<serde_json::Value> {
+    use tauri::Manager;
+
+    let state = app.state::<ContentStore>();
+    let project = {
+        let d = state.0.lock().unwrap();
+        d.projects.iter().find(|x| x.id == project_id).cloned()
+    }
+    .ok_or_else(|| AppError::Message("找不到该项目".into()))?;
+
+    if project.lines.len() != 4 {
+        return Err(AppError::Message("口播稿不完整".into()));
+    }
+
+    let full_text = project.lines.join("");
+    let first_sentence = full_text
+        .split(['。', '！', '？', '，'])
+        .next()
+        .unwrap_or(&project.title)
+        .to_string();
+
+    // 标题：直接用选题标题（一般已经够短）
+    let base_title = if project.title.chars().count() <= 16 {
+        project.title.clone()
+    } else {
+        first_sentence.clone()
+    };
+
+    // 各平台标题长度限制（超了平台会截断，这里主动切好）
+    let cut = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
+
+    // 描述 = 完整口播稿（分段换行，手机上更好读）
+    let desc = project.lines.join("\n\n");
+
+    // 话题标签：从标题+选题里提词，再加固定池
+    let mut tags: Vec<String> = Vec::new();
+    for kw in ["现金流", "决策", "老板", "经营", "创业", "管理", "战略", "危机"] {
+        if full_text.contains(kw) || project.title.contains(kw) {
+            tags.push(format!("#{kw}"));
+        }
+    }
+    for t in ["#老板必看", "#经营决策", "#东方智慧"] {
+        if !tags.iter().any(|x| x == t) { tags.push(t.to_string()); }
+        if tags.len() >= 6 { break; }
+    }
+
+    // 视频与封面
+    let video = if project.video_path.is_empty() {
+        home_workspace()
+            .join("outputs/口播")
+            .join(&project.slug)
+            .join("renders/video-vertical.mp4")
+    } else {
+        std::path::PathBuf::from(&project.video_path)
+    };
+    let cover = home_workspace()
+        .join("outputs/口播")
+        .join(&project.slug)
+        .join("cover.png");
+
+    // 时长、体积
+    let (duration, size_mb) = probe_media(&video);
+
+    Ok(serde_json::json!({
+        "projectId": project.id,
+        "slug": project.slug,
+        "title": project.title,
+        "videoPath": video.to_string_lossy(),
+        "videoExists": video.exists(),
+        "coverPath": if cover.exists() { Some(cover.to_string_lossy().to_string()) } else { None },
+        "duration": duration,
+        "sizeMb": size_mb,
+        "titles": {
+            "douyin": cut(&base_title, 30),
+            "xhs": cut(&base_title, 20),
+            "shipinhao": cut(&base_title, 16),
+            "kuaishou": cut(&base_title, 30),
+        },
+        "desc": desc,
+        "topics": tags.join(" "),
+        "clipboardText": format!("{}\n\n{}\n\n{}", cut(&base_title, 30), desc, tags.join(" ")),
+    }))
+}
+
+fn probe_media(p: &std::path::Path) -> (f64, f64) {
+    let size_mb = p
+        .metadata()
+        .map(|m| (m.len() as f64 / 1024.0 / 1024.0 * 10.0).round() / 10.0)
+        .unwrap_or(0.0);
+    let duration = std::process::Command::new("/opt/homebrew/bin/ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(p)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
+        .unwrap_or(0.0);
+    (duration, size_mb)
+}
+
+/// 把发布包里的视频/封面/文案打包成一个文件夹，方便 AirDrop 到手机
+#[tauri::command]
+pub fn content_export_pack(project_id: String) -> AppResult<String> {
+    let data = load_all();
+    let p = data
+        .projects
+        .iter()
+        .find(|x| x.id == project_id)
+        .ok_or_else(|| AppError::Message("找不到该项目".into()))?;
+
+    let src_video = if p.video_path.is_empty() {
+        home_workspace().join("outputs/口播").join(&p.slug).join("renders/video-vertical.mp4")
+    } else {
+        std::path::PathBuf::from(&p.video_path)
+    };
+    if !src_video.exists() {
+        return Err(AppError::Message("视频文件不存在，请先出片".into()));
+    }
+
+    let out_dir = home_workspace().join("发布包").join(&p.slug);
+    std::fs::create_dir_all(&out_dir)?;
+
+    // 视频
+    let dst_video = out_dir.join(format!("{}.mp4", sanitize(&p.title)));
+    std::fs::copy(&src_video, &dst_video)?;
+
+    // 封面
+    let src_cover = home_workspace().join("outputs/口播").join(&p.slug).join("cover.png");
+    if src_cover.exists() {
+        let _ = std::fs::copy(&src_cover, out_dir.join(format!("{}_封面.png", sanitize(&p.title))));
+    }
+
+    // 文案
+    let full = p.lines.join("");
+    let first = full.split(['。', '！', '？', '，']).next().unwrap_or(&p.title).to_string();
+    let title = if p.title.chars().count() <= 16 { p.title.clone() } else { first };
+    let desc = p.lines.join("\n\n");
+    let mut tags = Vec::new();
+    for kw in ["现金流", "决策", "老板", "经营", "创业", "管理", "战略", "危机"] {
+        if full.contains(kw) || p.title.contains(kw) { tags.push(format!("#{kw}")); }
+    }
+    for t in ["#老板必看", "#经营决策", "#东方智慧"] { tags.push(t.into()); }
+    tags.truncate(6);
+
+    let txt = format!(
+        "========== 发布文案 ==========\n\n\
+         【抖音标题】（≤30字）\n{}\n\n\
+         【小红书标题】（≤20字）\n{}\n\n\
+         【视频号标题】（≤16字）\n{}\n\n\
+         【描述文案】\n{}\n\n\
+         【话题标签】\n{}\n\n\
+         ========== 发布步骤 ==========\n\
+         1. 视频传到手机（AirDrop / 微信文件传输助手）\n\
+         2. 打开抖音 App → 发布 → 选这个视频\n\
+         3. 粘贴上面的标题和文案\n\
+         4. 手机端发布，流量比网页端更好\n",
+        title.chars().take(30).collect::<String>(),
+        title.chars().take(20).collect::<String>(),
+        title.chars().take(16).collect::<String>(),
+        desc,
+        tags.join(" ")
+    );
+    std::fs::write(out_dir.join("发布文案.txt"), txt)?;
+
+    Ok(out_dir.to_string_lossy().to_string())
+}
+
+/// 文件名净化：去掉路径分隔符和特殊字符
+fn sanitize(s: &str) -> String {
+    s.chars()
+        .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })
+        .take(40)
+        .collect()
+}
+
+/// 在访达中显示发布包
+#[tauri::command]
+pub fn content_reveal_path(path: String) -> AppResult<()> {
+    let p = std::path::PathBuf::from(&path);
+    if !p.exists() {
+        return Err(AppError::Message("路径不存在".into()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&p)
+            .status()
+            .map_err(|e| AppError::Message(format!("打开访达失败: {e}")))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", p.display()))
+            .status()
+            .map_err(|e| AppError::Message(format!("打开资源管理器失败: {e}")))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize() {
+        assert_eq!(sanitize("账上/没钱:先别\"借钱\""), "账上-没钱-先别-借钱-");
+        assert!(sanitize(&"长".repeat(100)).chars().count() <= 40);
+    }
+}
