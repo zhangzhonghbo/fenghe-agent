@@ -24,8 +24,7 @@ import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import PipelinesPage from "./pages/Pipelines";
-import AutoReplyPage from "./pages/AutoReply";
-import WeChatAssistantPage from "./pages/WeChatAssistant";
+import WeChatReplyPage from "./pages/WeChatReply";
 import IntelPage from "./pages/Intel";
 import PreviewCenterPage from "./pages/PreviewCenter";
 import Skills from "./pages/Skills";
@@ -73,8 +72,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "agents", label: "智能体", icon: <Bot /> },
       { key: "knowledge", label: "知识库", icon: <BookOpen /> },
       { key: "pipelines", label: "流水线", icon: <FlaskConical /> },
-      { key: "wechat", label: "微信助手", icon: <MessageSquare /> },
-      { key: "reply", label: "全自动回复", icon: <MessageSquareReply /> },
+      { key: "wechat", label: "微信回复", icon: <MessageSquare /> },
       { key: "intel", label: "情报中心", icon: <Radar /> },
       { key: "preview", label: "预览", icon: <Eye /> },
       { key: "memo", label: "工作备忘", icon: <StickyNote /> },
@@ -283,8 +281,7 @@ function Shell() {
         {route === "memo" && <MemoPage />}
         {route === "agents" && <AgentsPage onNavigate={navigate} />}
         {route === "knowledge" && <KnowledgePage />}
-        {route === "wechat" && <WeChatAssistantPage />}
-        {route === "reply" && <AutoReplyPage />}
+        {route === "wechat" && <WeChatReplyPage />}
         {route === "pipelines" && <PipelinesPage />}
         {route === "intel" && <IntelPage />}
         {route === "preview" && <PreviewCenterPage />}

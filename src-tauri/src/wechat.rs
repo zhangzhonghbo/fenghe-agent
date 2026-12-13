@@ -56,12 +56,21 @@ fn ensure_daemon() -> AppResult<()> {
         return Ok(());
     }
 
-    // 清理僵尸 pid
+    // ping 不通 → 可能有僵尸/多实例，先彻底清理再启动
+    // 注意：必须用 -x 精确匹配进程名。用 -f "WxBridge" 会匹配到宿主进程的命令行，
+    // 可能误杀调用方（实测会 kill 掉自己的父 shell）。
+    let _ = Command::new("pkill").arg("-9").arg("-x").arg("WxBridge").output();
+    std::thread::sleep(Duration::from_millis(500));
+
+    // 清理 pid 与残留命令，避免多进程抢同一批命令文件
     let pid_file = std::env::temp_dir().join("wxbridge.pid");
     let _ = std::fs::remove_file(&pid_file);
-    let _ = std::fs::remove_file(&pid_file);
-    // 清空残留命令，避免旧任务污染
     if let Ok(rd) = std::fs::read_dir(&in_dir) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&out_dir) {
         for e in rd.flatten() {
             let _ = std::fs::remove_file(e.path());
         }
