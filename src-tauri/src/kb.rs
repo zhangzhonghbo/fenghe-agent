@@ -580,3 +580,218 @@ mod kb_tests {
         assert!(block.contains("知识库"));
     }
 }
+
+// ==================== 客户知识库对接：批量导入 + 智能切片 ====================
+
+/// 把长文档切成知识块（每块独立可检索）
+/// 策略：优先按 Markdown 标题切；无标题则按空行分段聚合，控制每块 200-900 字
+fn chunk_document(text: &str, max_chars: usize) -> Vec<(String, String)> {
+    let max_chars = max_chars.clamp(200, 2000);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // 1) 尝试按 Markdown 标题切
+    let has_heading = lines.iter().take(200).any(|l| {
+        let t = l.trim_start();
+        t.starts_with('#') && t.trim_start_matches('#').starts_with(' ')
+    });
+
+    let mut chunks: Vec<(String, String)> = Vec::new();
+
+    if has_heading {
+        let mut cur_title = String::new();
+        let mut cur_body: Vec<String> = Vec::new();
+        let flush = |title: &str, body: &[String], out: &mut Vec<(String, String)>| {
+            let b = body.join("\n").trim().to_string();
+            if b.chars().count() < 10 { return; }
+            let t = if title.is_empty() { "（无标题段落）".to_string() } else { title.to_string() };
+            out.push((t, b));
+        };
+        for l in &lines {
+            let t = l.trim_start();
+            if t.starts_with('#') && t.trim_start_matches('#').starts_with(' ') {
+                flush(&cur_title, &cur_body, &mut chunks);
+                cur_title = t.trim_start_matches('#').trim().to_string();
+                cur_body.clear();
+            } else {
+                cur_body.push((*l).to_string());
+            }
+        }
+        flush(&cur_title, &cur_body, &mut chunks);
+    }
+
+    // 2) 没有标题，或切出来的块太少 → 按段落聚合
+    if chunks.is_empty() {
+        let paras: Vec<String> = text
+            .split("\n\n")
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let src: Vec<String> = if paras.len() > 1 { paras } else {
+            text.split('\n').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        };
+        let mut buf = String::new();
+        for p in src {
+            if buf.chars().count() + p.chars().count() > max_chars && !buf.is_empty() {
+                chunks.push((String::new(), buf.trim().to_string()));
+                buf.clear();
+            }
+            if !buf.is_empty() { buf.push('\n'); }
+            buf.push_str(&p);
+        }
+        if !buf.trim().is_empty() {
+            chunks.push((String::new(), buf.trim().to_string()));
+        }
+    }
+
+    // 3) 单块过长再硬切
+    let mut final_chunks: Vec<(String, String)> = Vec::new();
+    for (t, b) in chunks {
+        if b.chars().count() <= max_chars * 2 {
+            final_chunks.push((t, b));
+        } else {
+            let chars: Vec<char> = b.chars().collect();
+            for (i, seg) in chars.chunks(max_chars).enumerate() {
+                let s: String = seg.iter().collect();
+                let title = if t.is_empty() { format!("第{}段", i + 1) } else { format!("{}（{}）", t, i + 1) };
+                final_chunks.push((title, s));
+            }
+        }
+    }
+    final_chunks
+}
+
+/// 批量导入文件到知识库（自动切片，一份文档可生成多张知识卡）
+#[tauri::command]
+pub async fn kb_ingest_batch(
+    app: AppHandle,
+    state: State<'_, KbStore>,
+    paths: Vec<String>,
+    tags: Option<Vec<String>>,
+    max_chars: Option<usize>,
+) -> AppResult<serde_json::Value> {
+    let mut created: Vec<String> = Vec::new();
+    let mut failed: Vec<serde_json::Value> = Vec::new();
+    let mut total_chunks = 0usize;
+
+    for path in &paths {
+        let p = std::path::Path::new(path);
+        if !p.exists() {
+            failed.push(serde_json::json!({ "path": path, "error": "文件不存在" }));
+            continue;
+        }
+        let file_stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
+
+        // 复用单文件解析（docx/pdf 走办公工具）
+        match ingest_one_text(&app, path).await {
+            Ok(text) => {
+                if text.trim().is_empty() {
+                    failed.push(serde_json::json!({ "path": path, "error": "内容为空" }));
+                    continue;
+                }
+                let chunks = chunk_document(&text, max_chars.unwrap_or(700));
+                if chunks.is_empty() {
+                    failed.push(serde_json::json!({ "path": path, "error": "无法切分内容" }));
+                    continue;
+                }
+                let n = chunks.len();
+                let mut kb = state.0.lock().unwrap();
+                for (i, (title, body)) in chunks.into_iter().enumerate() {
+                    let card_title = if n == 1 {
+                        file_stem.clone()
+                    } else if title.is_empty() {
+                        format!("{}（{}）", file_stem, i + 1)
+                    } else {
+                        format!("{} · {}", file_stem, title)
+                    };
+                    let item = KbItem {
+                        title: card_title.clone(),
+                        content: body,
+                        source: format!("文件：{}", p.file_name().and_then(|s| s.to_str()).unwrap_or(path)),
+                        tags: tags.clone().unwrap_or_default(),
+                        ..Default::default()
+                    }
+                    .with_new_id();
+                    kb.insert(0, item);
+                    created.push(card_title);
+                    total_chunks += 1;
+                }
+                save_to_disk(&kb)?;
+            }
+            Err(e) => {
+                failed.push(serde_json::json!({ "path": path, "error": format!("{e}") }));
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "created": created.len(),
+        "chunks": total_chunks,
+        "titles": created,
+        "failed": failed,
+    }))
+}
+
+/// 解析单个文件为文本
+async fn ingest_one_text(app: &AppHandle, path: &str) -> AppResult<String> {
+    let p = std::path::Path::new(path);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "txt" | "md" | "markdown" | "csv" | "json" => Ok(std::fs::read_to_string(p)?),
+        "docx" | "pdf" => {
+            let tmp = app_data_dir().join(format!("kb-batch-{}.txt", chrono::Local::now().timestamp_millis()));
+            let action = if ext == "docx" { "read-word" } else { "read-pdf" };
+            crate::office::office_tool(
+                app.clone(),
+                action.to_string(),
+                Some(path.to_string()),
+                Some(tmp.to_string_lossy().to_string()),
+                None,
+                None,
+                Some(false),
+            )
+            .await?;
+            let text = std::fs::read_to_string(&tmp).unwrap_or_default();
+            let _ = std::fs::remove_file(&tmp);
+            Ok(text)
+        }
+        _ => Err(crate::error::AppError::Message(format!("不支持的文件类型：.{ext}"))),
+    }
+}
+
+/// 客服问答自测：给定客户问题，返回会命中哪些知识卡（验证导入效果）
+#[tauri::command]
+pub fn kb_test_reply(state: State<'_, KbStore>, question: String) -> AppResult<serde_json::Value> {
+    let q = question.trim().to_string();
+    if q.is_empty() {
+        return Err(crate::error::AppError::Message("请输入一个客户可能会问的问题".into()));
+    }
+    let items: Vec<KbItem> = state.0.lock().unwrap().clone();
+    let hits = search_internal(&items, &q, 5);
+
+    let details: Vec<serde_json::Value> = hits
+        .iter()
+        .map(|h| {
+            serde_json::json!({
+                "title": h.title,
+                "score": (h.score * 100.0).round() / 100.0,
+                "snippet": h.snippet,
+            })
+        })
+        .collect();
+
+    let verdict = if hits.is_empty() {
+        "没命中任何资料 —— AI 遇到这类问题只会回答「我确认下」，建议补充对应知识卡"
+    } else if hits[0].score >= 3.0 {
+        "命中良好 —— AI 能基于这些资料作答"
+    } else {
+        "命中偏弱 —— 建议给这条资料补充客户常用的说法/同义词"
+    };
+
+    Ok(serde_json::json!({
+        "question": q,
+        "hitCount": hits.len(),
+        "topTitle": hits.first().map(|h| h.title.clone()).unwrap_or_default(),
+        "hits": details,
+        "verdict": verdict,
+    }))
+}

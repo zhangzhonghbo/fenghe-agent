@@ -334,6 +334,8 @@ pub fn run() {
             kb::kb_search,
             kb::kb_ingest_file,
             kb::kb_collect_internal,
+            kb::kb_ingest_batch,
+            kb::kb_test_reply,
             pipeline::pipeline_templates,
             pipeline::pipeline_runs,
             pipeline::pipeline_run,

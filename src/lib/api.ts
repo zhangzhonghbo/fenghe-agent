@@ -250,6 +250,20 @@ export const api = {
       "local_model_probe",
       { endpoint },
     ),
+  // 知识库批量导入（自动切片）+ 客服问答自测
+  kbIngestBatch: (paths: string[], tags?: string[], maxChars?: number) =>
+    call<{ created: number; chunks: number; titles: string[]; failed: { path: string; error: string }[] }>(
+      "kb_ingest_batch",
+      { paths, tags: tags ?? null, maxChars: maxChars ?? null },
+    ),
+  kbTestReply: (question: string) =>
+    call<{
+      question: string;
+      hitCount: number;
+      topTitle: string;
+      hits: { title: string; score: number; snippet: string }[];
+      verdict: string;
+    }>("kb_test_reply", { question }),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 

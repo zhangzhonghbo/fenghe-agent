@@ -18,6 +18,9 @@ export default function Knowledge() {
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [askQ, setAskQ] = useState("");
+  const [askRes, setAskRes] = useState<{ hitCount: number; topTitle: string; hits: { title: string; score: number; snippet: string }[]; verdict: string } | null>(null);
+  const [asking, setAsking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = () => api.kbList().then(setItems).catch(() => {});
@@ -27,35 +30,51 @@ export default function Knowledge() {
     if (!files || files.length === 0) return;
     setBusy(true);
     try {
+      const paths: string[] = [];
+      const plainTexts: { name: string; text: string }[] = [];
+
       for (const f of Array.from(files)) {
         const name = f.name.toLowerCase();
-        // Tauri webview 的 File 带 path（v2 需从 webkitRelativePath/fallback 取）——docx/pdf 必须走后端路径
         const path = (f as File & { path?: string }).path;
-        if (name.endsWith(".txt") || name.endsWith(".md") || name.endsWith(".markdown")) {
-          const text = await f.text();
-          await api.kbSave({
-            id: "",
-            title: f.name.replace(/\.[^.]+$/, ""),
-            content: text,
-            source: `文件：${f.name}`,
-            tags: [],
-            enabled: true,
-            size: text.length,
-            createdAt: "",
-            updatedAt: "",
-          });
-          toast("ok", `已入库：${f.name}`);
+        if (name.endsWith(".txt") || name.endsWith(".md") || name.endsWith(".markdown") || name.endsWith(".csv")) {
+          // 有真实路径就走后端统一切片；否则前端读文本后作为单卡
+          if (path) paths.push(path);
+          else plainTexts.push({ name: f.name, text: await f.text() });
         } else if (name.endsWith(".docx") || name.endsWith(".pdf")) {
-          if (path) {
-            const item = await api.kbIngestFile(path);
-            toast("ok", `已入库：${item.title}`);
-          } else {
-            toast("error", `${f.name}：请把文件先放进工作区（或拖到工作区文件夹）再入库`);
-          }
+          if (path) paths.push(path);
+          else toast("error", `${f.name}：请把文件放进工作区再导入`);
         } else {
-          toast("error", `暂不支持 ${f.name}，请用 txt/md/docx/pdf`);
+          toast("error", `暂不支持 ${f.name}，请用 txt/md/docx/pdf/csv`);
         }
       }
+
+      // 批量切片入库
+      if (paths.length > 0) {
+        const r = await api.kbIngestBatch(paths, ["客服"]);
+        if (r.created > 0) {
+          toast("ok", `已入库 ${r.created} 张知识卡（来自 ${paths.length} 个文件，自动切成 ${r.chunks} 段）`);
+        }
+        if (r.failed.length > 0) {
+          toast("error", `${r.failed.length} 个文件失败：${r.failed[0].error}`);
+        }
+      }
+
+      // 无路径的纯文本文件
+      for (const pt of plainTexts) {
+        await api.kbSave({
+          id: "",
+          title: pt.name.replace(/\.[^.]+$/, ""),
+          content: pt.text,
+          source: `文件：${pt.name}`,
+          tags: ["客服"],
+          enabled: true,
+          size: pt.text.length,
+          createdAt: "",
+          updatedAt: "",
+        });
+      }
+      if (plainTexts.length) toast("ok", `已入库 ${plainTexts.length} 个文本文件`);
+
       load();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -179,6 +198,67 @@ export default function Knowledge() {
           检索
         </button>
       </div>
+      {/* 客服问答自测 */}
+      <div className="card" style={{ marginTop: 14 }}>
+        <div className="card-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <Sparkles size={14} />
+          客服问答自测
+          <span className="page-sub" style={{ marginLeft: "auto", fontWeight: 400 }}>
+            输入客户可能问的话，看 AI 会不会答对
+          </span>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <input
+            className="input"
+            placeholder="例如：你们这个是不是算命啊？ / 一年多少钱？"
+            value={askQ}
+            onChange={(e) => setAskQ(e.target.value)}
+            onKeyDown={async (e) => {
+              if (e.key !== "Enter" || !askQ.trim()) return;
+              setAsking(true);
+              try { setAskRes(await api.kbTestReply(askQ)); } catch (err) {
+                toast("error", err instanceof Error ? err.message : String(err));
+              } finally { setAsking(false); }
+            }}
+          />
+          <button
+            className="btn primary sm"
+            disabled={asking || !askQ.trim()}
+            onClick={async () => {
+              setAsking(true);
+              try { setAskRes(await api.kbTestReply(askQ)); } catch (err) {
+                toast("error", err instanceof Error ? err.message : String(err));
+              } finally { setAsking(false); }
+            }}
+          >
+            {asking ? "测试中…" : "测试"}
+          </button>
+        </div>
+
+        {askRes && (
+          <div style={{ marginTop: 10 }}>
+            <div
+              style={{
+                fontSize: 12.5, fontWeight: 600, padding: "8px 12px", borderRadius: 8,
+                background: askRes.hitCount === 0 ? "rgba(229,72,77,.08)" : "rgba(24,160,88,.08)",
+                color: askRes.hitCount === 0 ? "var(--danger)" : "var(--ok)",
+              }}
+            >
+              {askRes.verdict}
+            </div>
+            {askRes.hits.map((h, i) => (
+              <div key={i} className="kb-hit" style={{ marginTop: 6 }}>
+                <div className="kb-hit-head">
+                  <b>{h.title}</b>
+                  <span>相关度 {Math.round(h.score * 100)}%</span>
+                </div>
+                <div className="kb-hit-snippet">{h.snippet}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {hits !== null && (
         <div className="kb-hits">
           {hits.length === 0 ? (
