@@ -47,6 +47,7 @@ export default function WeChatReply() {
   const [showSettings, setShowSettings] = useState(false);
   const [lastSentAt, setLastSentAt] = useState("");
   const [err, setErr] = useState("");
+  const [switching, setSwitching] = useState("");
   const timer = useRef<number | null>(null);
 
   const [autoRunning, setAutoRunning] = useState(false);
@@ -106,13 +107,29 @@ export default function WeChatReply() {
   }, [refresh, refreshAuto, mode]);
 
   async function openChat(name: string) {
+    if (switching) return;
     setActive(name);
     setCands([]);
+    setMessages([]);
+    setSwitching(name);
     try {
       await api.wxSelect(name);
-      window.setTimeout(() => refresh(true), 700);
+      // 微信切换会话需要 2-4 秒（含校验与回退点击），轮询直到右边内容真的对上
+      for (let i = 0; i < 15; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        try {
+          const cur = await api.wxCurrent();
+          if (cur.chatTitle === name) {
+            setActive(cur.chatTitle);
+            setMessages(cur.messages ?? []);
+            break;
+          }
+        } catch { /* 继续等 */ }
+      }
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setSwitching("");
     }
   }
 
@@ -319,6 +336,11 @@ export default function WeChatReply() {
               <span className="truncate" style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
                 {active || "未选择会话"}
               </span>
+              {switching && (
+                <span className="flex items-center gap-1" style={{ fontSize: 11, color: "var(--accent)" }}>
+                  <Loader2 size={11} className="animate-spin" /> 正在切换微信会话…
+                </span>
+              )}
               {lastSentAt && <span style={{ fontSize: 11, color: "var(--ok)" }}>上次发送 {lastSentAt}</span>}
               <button
                 onClick={generate}
@@ -339,7 +361,13 @@ export default function WeChatReply() {
 
             {/* 消息流 */}
             <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
-              {messages.length === 0 ? (
+              {switching && messages.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Loader2 size={20} className="animate-spin mx-auto mb-2" style={{ color: "var(--accent)" }} />
+                  <p style={{ fontSize: 12, color: "var(--muted)" }}>正在切换到「{switching}」…</p>
+                  <p style={{ fontSize: 11, color: "var(--faint)" }}>微信窗口会短暂闪一下，随后自动切回</p>
+                </div>
+              ) : messages.length === 0 ? (
                 <p className="py-12 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
                   {ready ? "这个对话还没有消息" : "在微信里点开一个对话，这里会同步显示"}
                 </p>
