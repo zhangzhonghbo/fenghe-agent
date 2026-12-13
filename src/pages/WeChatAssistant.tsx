@@ -158,6 +158,29 @@ export default function WeChatAssistant() {
           </div>
         )}
 
+        {/* 主操作栏：始终置顶，不用滚动就能看到 */}
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#3fb950]/40 bg-[#3fb950]/8 p-3">
+          <button
+            onClick={generate}
+            disabled={busyGen}
+            className="flex items-center gap-2 rounded-lg bg-[#3fb950] px-5 py-2.5 text-sm font-bold text-[#0a0c10] disabled:opacity-50"
+          >
+            {busyGen ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {busyGen ? "正在生成…" : "生成 3 条回复"}
+          </button>
+          {!ready && (
+            <span className="text-xs text-[#d29922]">
+              {!status?.trusted ? "⚠️ 需要先授权辅助功能" : !status?.wechatRunning ? "⚠️ 微信没打开" : "⚠️ 请先在微信里点开一个对话"}
+            </span>
+          )}
+          {ready && cands.length === 0 && !busyGen && (
+            <span className="text-xs text-[#8b949e]">点左边按钮，AI 会读当前对话（{chatTitle || "未知"}）并给 3 条候选</span>
+          )}
+          {cands.length > 0 && (
+            <span className="text-xs text-[#3fb950]">已生成 {cands.length} 条，挑一条点「发送」</span>
+          )}
+        </div>
+
         {status && !ready && (
           <div className="mb-4 rounded-xl border border-[#f85149]/30 bg-[#f85149]/8 px-4 py-3">
             <div className="mb-1 flex items-center gap-2 text-sm font-bold text-[#f85149]">
@@ -175,7 +198,7 @@ export default function WeChatAssistant() {
         )}
 
         {/* 主体：手机 + 面板 */}
-        <div className="flex flex-wrap items-start gap-6">
+        <div className="flex flex-wrap items-start gap-5">
           {/* 手机 */}
           <div className="shrink-0">
             <PhoneMock
@@ -216,18 +239,9 @@ export default function WeChatAssistant() {
                 <span className="text-sm font-bold text-[#e6edf3]">AI 起草</span>
                 {chatTitle && <span className="ml-auto truncate text-xs text-[#6e7681]">当前：{chatTitle}</span>}
               </div>
-              <button
-                onClick={generate}
-                disabled={busyGen || !ready}
-                className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#3fb950] py-2.5 text-sm font-bold text-[#0a0c10] disabled:opacity-40"
-              >
-                {busyGen ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {busyGen ? "正在想…" : "生成 3 条回复"}
-              </button>
-
               {cands.length === 0 && (
-                <p className="py-6 text-center text-xs text-[#6e7681]">
-                  点上面按钮，AI 会读当前对话并生成 3 条候选
+                <p className="py-8 text-center text-xs text-[#6e7681]">
+                  点页面顶部的「生成 3 条回复」
                 </p>
               )}
 
