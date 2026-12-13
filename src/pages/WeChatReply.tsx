@@ -48,6 +48,9 @@ export default function WeChatReply() {
   const [lastSentAt, setLastSentAt] = useState("");
   const [err, setErr] = useState("");
   const [switching, setSwitching] = useState("");
+  const [agents, setAgents] = useState<{ id: string; name: string; emoji: string; systemExtra?: string }[]>([]);
+  const [agentId, setAgentId] = useState("wx-presale");
+  const [showAgents, setShowAgents] = useState(false);
   const timer = useRef<number | null>(null);
 
   const [autoRunning, setAutoRunning] = useState(false);
@@ -95,6 +98,12 @@ export default function WeChatReply() {
   }, []);
 
   useEffect(() => {
+    api.agentCardList()
+      .then((list) => setAgents((list ?? []).filter((a) => a.id.startsWith("wx-"))))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     refresh(false);
     refreshAuto();
     timer.current = window.setInterval(() => {
@@ -137,7 +146,7 @@ export default function WeChatReply() {
     if (!ready) { toast("error", "请先在微信里点开一个对话"); return; }
     setBusy("gen"); setCands([]);
     try {
-      const r = await api.wxSuggest();
+      const r = await api.wxSuggest(undefined, agentId);
       setCands(r.candidates ?? []);
       if (!r.candidates?.length) toast("error", "没生成出内容，请重试");
     } catch (e) {
@@ -336,6 +345,53 @@ export default function WeChatReply() {
               <span className="truncate" style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
                 {active || "未选择会话"}
               </span>
+              {/* 岗位选择器 */}
+              <div className="relative">
+                <button
+                  onClick={() => setShowAgents((v) => !v)}
+                  className="flex items-center gap-1 rounded-lg"
+                  style={{
+                    padding: "4px 10px", fontSize: 11.5, fontWeight: 600,
+                    background: "var(--accent-soft)", color: "var(--accent)",
+                    border: "1px solid var(--accent-line)",
+                  }}
+                  title="切换客服岗位，AI 会用不同的策略回复"
+                >
+                  {agents.find((a) => a.id === agentId)?.emoji ?? "🎯"}{" "}
+                  {agents.find((a) => a.id === agentId)?.name ?? "通用客服"}
+                  <ChevronDown size={11} />
+                </button>
+                {showAgents && (
+                  <div
+                    className="absolute z-20 mt-1 rounded-lg py-1"
+                    style={{
+                      top: "100%", left: 0, minWidth: 190,
+                      background: "var(--surface)", border: "1px solid var(--line)",
+                      boxShadow: "var(--shadow-2)",
+                    }}
+                  >
+                    {agents.length === 0 && (
+                      <div style={{ padding: "8px 12px", fontSize: 11.5, color: "var(--faint)" }}>没有微信岗位智能体</div>
+                    )}
+                    {agents.map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => { setAgentId(a.id); setShowAgents(false); setCands([]); }}
+                        className="flex w-full items-center gap-2 text-left"
+                        style={{
+                          padding: "7px 12px", fontSize: 12,
+                          background: a.id === agentId ? "var(--accent-soft)" : "transparent",
+                          color: a.id === agentId ? "var(--accent)" : "var(--text)",
+                        }}
+                      >
+                        <span>{a.emoji}</span>
+                        <span style={{ fontWeight: a.id === agentId ? 700 : 500 }}>{a.name}</span>
+                        {a.id === agentId && <Check size={12} style={{ marginLeft: "auto" }} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               {switching && (
                 <span className="flex items-center gap-1" style={{ fontSize: 11, color: "var(--accent)" }}>
                   <Loader2 size={11} className="animate-spin" /> 正在切换微信会话…

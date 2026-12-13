@@ -222,13 +222,13 @@ export const api = {
     call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_current"),
   wxChats: () =>
     call<{ ok: boolean; chats: { name: string; preview: string; pinned: boolean; muted: boolean; unread: string }[] }>("wx_chats"),
-  wxSuggest: (extraContext?: string) =>
+  wxSuggest: (extraContext?: string, agentId?: string) =>
     call<{
       chatTitle: string;
       lastMessage: string;
       context: string;
       candidates: { tone: string; text: string }[];
-    }>("wx_suggest", { extraContext: extraContext ?? null }),
+    }>("wx_suggest", { extraContext: extraContext ?? null, agentId: agentId ?? null }),
   // 本地模型（可选备用）
   localModelStatus: () =>
     call<{

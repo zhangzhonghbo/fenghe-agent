@@ -259,6 +259,7 @@ pub async fn wx_suggest(
     app: tauri::AppHandle,
     lock: tauri::State<'_, WxLock>,
     extra_context: Option<String>,
+    agent_id: Option<String>,
 ) -> AppResult<Value> {
     // 关键：桥接是阻塞 IO（open -W 会等进程结束），必须放到 blocking 线程池，
     // 否则会占死 async worker，导致界面卡住/命令超时。
@@ -269,7 +270,7 @@ pub async fn wx_suggest(
     .await
     .map_err(|e| AppError::Message(format!("读取任务失败: {e}")))??;
 
-    let (chat_title, last_text, context, cands) = suggest_from_current(&app, &current, extra_context).await?;
+    let (chat_title, last_text, context, cands) = suggest_from_current(&app, &current, extra_context, agent_id).await?;
     Ok(serde_json::json!({
         "chatTitle": chat_title,
         "lastMessage": last_text,
@@ -616,6 +617,7 @@ pub async fn suggest_from_current(
     app: &tauri::AppHandle,
     current: &Value,
     extra_context: Option<String>,
+    agent_id: Option<String>,
 ) -> AppResult<(String, String, String, Vec<crate::replyassist::ReplyCandidate>)> {
     use tauri::Manager;
 
@@ -637,9 +639,21 @@ pub async fn suggest_from_current(
         format!("【可以用的事实资料】\n{kb_block}\n\n以上是唯一可信的信息来源。")
     };
 
+    // 读取岗位智能体的指令（有则注入，无则用通用客服）
+    let mut persona = String::new();
+    if let Some(aid) = agent_id.as_ref() {
+        let agent_state = app.state::<crate::agents::AgentCardStore>();
+        let cards = agent_state.0.lock().unwrap().clone();
+        if let Some(card) = cards.iter().find(|a| &a.id == aid) {
+            if !card.system_extra.trim().is_empty() {
+                persona = format!("\n【岗位设定：{}】\n{}\n", card.name, card.system_extra);
+            }
+        }
+    }
+
     let system = format!(
-        "你是老板的私人回复助手。下面是老板和一个聊天对象的微信对话记录，你要帮老板起草**下一条**要发出去的消息。\n\n\
-         {kb_part}\n\n\
+        "你是老板的私人回复助手。下面是老板和一个聊天对象的微信对话记录，你要帮老板起草**下一条**要发出去的消息。\n\
+         {persona}{kb_part}\n\n\
          【硬性规则，违反即失败】\n\
          1. 只能用资料里明确写到的信息。资料没写的一律回答「我确认下，稍后回复您」，绝不编造价格、时间、效果、案例。\n\
          2. 不承诺效果、不保证结果、不透露底价、不贬低同行、不提法律赔偿。\n\
@@ -675,7 +689,7 @@ pub async fn suggest_from_current(
 
 /// 自动回复用：生成
 async fn generate_reply(app: &tauri::AppHandle, current: &Value) -> AppResult<SimpleReply> {
-    let (_title, last, _ctx, cands) = suggest_from_current(app, current, None).await?;
+    let (_title, last, _ctx, cands) = suggest_from_current(app, current, None, None).await?;
     Ok(SimpleReply { candidates: cands, lastMessage: last })
 }
 
