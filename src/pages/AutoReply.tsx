@@ -3,6 +3,7 @@ import {
   AlertTriangle, Check, CircleAlert, Loader2, Play, Plus, Settings2, ShieldAlert, Square, Trash2, Zap,
 } from "lucide-react";
 import { api } from "../lib/api";
+import PhoneMock from "../components/PhoneMock";
 import { useToast } from "../components/UI";
 
 /**
@@ -48,6 +49,10 @@ export default function AutoReply() {
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [chats, setChats] = useState<{ name: string; unread: string; preview: string }[]>([]);
   const [newName, setNewName] = useState("");
+  const [phoneChats, setPhoneChats] = useState<{ name: string; preview: string; unread: string; time?: string; pinned?: boolean }[]>([]);
+  const [phoneMsgs, setPhoneMsgs] = useState<{ kind: string; text: string }[]>([]);
+  const [phoneActive, setPhoneActive] = useState("");
+  const [phoneView, setPhoneView] = useState<"list" | "chat">("list");
   const [busy, setBusy] = useState(false);
   const [showChats, setShowChats] = useState(false);
   const timer = useRef<number | null>(null);
@@ -62,6 +67,25 @@ export default function AutoReply() {
       /* 忽略 */
     }
   }, []);
+
+  const loadPhone = useCallback(async () => {
+    try {
+      if (phoneView === "list") {
+        const l = await api.wxChats();
+        setPhoneChats(l.chats ?? []);
+      } else {
+        const c = await api.wxCurrent();
+        setPhoneActive(c.chatTitle ?? "");
+        setPhoneMsgs(c.messages ?? []);
+      }
+    } catch { /* 微信没开时忽略 */ }
+  }, [phoneView]);
+
+  useEffect(() => {
+    loadPhone();
+    const t = window.setInterval(loadPhone, 4000);
+    return () => window.clearInterval(t);
+  }, [loadPhone]);
 
   useEffect(() => {
     load();
@@ -151,6 +175,32 @@ export default function AutoReply() {
           </span>
         </div>
 
+        {/* 两栏：手机预览 + 控制面板 */}
+        <div className="flex flex-wrap items-start gap-6">
+        <div className="shrink-0">
+          <PhoneMock
+            chats={phoneChats}
+            activeChat={phoneActive}
+            messages={phoneMsgs}
+            mode={phoneView}
+            onSelectChat={(n) => { setPhoneActive(n); setPhoneView("chat"); }}
+            onBack={() => setPhoneView("list")}
+            badge={running ? (cfg.dryRun ? "演练" : "自动") : undefined}
+          />
+          <div className="mt-2 flex justify-center gap-2">
+            <button onClick={() => setPhoneView("list")}
+              className={`rounded-lg px-3 py-1 text-xs ${phoneView === "list" ? "bg-[#3fb950]/20 text-[#3fb950]" : "text-[#6e7681]"}`}>
+              会话列表
+            </button>
+            <button onClick={() => setPhoneView("chat")}
+              className={`rounded-lg px-3 py-1 text-xs ${phoneView === "chat" ? "bg-[#3fb950]/20 text-[#3fb950]" : "text-[#6e7681]"}`}>
+              当前聊天
+            </button>
+          </div>
+          <p className="mt-1 text-center text-[10px] text-[#6e7681]">这是你电脑上微信的实时镜像</p>
+        </div>
+
+        <div className="min-w-[340px] flex-1 space-y-4">
         {/* 风险提示 */}
         <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#f85149]/30 bg-[#f85149]/8 px-4 py-3">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#f85149]" />
@@ -312,6 +362,8 @@ export default function AutoReply() {
             工作方式：每 {cfg.intervalSecs} 秒检查一次会话列表 → 发现白名单联系人有未读 → 等 {cfg.delayMinSecs}-{cfg.delayMaxSecs} 秒 →
             打开会话 → 校验内容匹配 → 生成回复 → 发送。回复质量取决于「知识库」，去「知识库」页补充你的资料。
           </p>
+        </div>
+      </div>
         </div>
       </div>
     </div>
