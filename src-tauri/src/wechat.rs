@@ -9,15 +9,17 @@ use crate::error::{AppError, AppResult};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// 串行化桥接调用：桥接程序是单实例 CLI，并发会互相干扰
-pub struct WxLock(pub Mutex<()>);
+/// 用 Arc 包裹，便于移入 spawn_blocking（桥接是阻塞 IO，不能占 async 线程）
+#[derive(Clone)]
+pub struct WxLock(pub Arc<Mutex<()>>);
 
 impl Default for WxLock {
     fn default() -> Self {
-        Self(Mutex::new(()))
+        Self(Arc::new(Mutex::new(())))
     }
 }
 
@@ -35,8 +37,8 @@ fn bridge_app() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-fn run_bridge(lock: &WxLock, args: &[String], timeout_secs: u64) -> AppResult<Value> {
-    let _guard = lock.0.lock().map_err(|_| AppError::Message("桥接锁异常".into()))?;
+fn run_bridge(lock: &Arc<Mutex<()>>, args: &[String], timeout_secs: u64) -> AppResult<Value> {
+    let _guard = lock.lock().map_err(|_| AppError::Message("桥接锁异常".into()))?;
 
     let app = bridge_app().ok_or_else(|| {
         AppError::Message("未找到微信桥接组件（WxBridge）。请重新安装或联系技术支持。".into())
@@ -107,19 +109,19 @@ fn friendly(msg: &str) -> String {
 /// 检查桥接与微信状态
 #[tauri::command]
 pub fn wx_status(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock, &["status".into()], 15)
+    run_bridge(&lock.0, &["status".into()], 15)
 }
 
 /// 读取当前打开的聊天（标题 + 消息列表）
 #[tauri::command]
 pub fn wx_current(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock, &["current".into()], 20)
+    run_bridge(&lock.0, &["current".into()], 20)
 }
 
 /// 读取会话列表（只读，不切换）
 #[tauri::command]
 pub fn wx_chats(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock, &["list".into()], 20)
+    run_bridge(&lock.0, &["list".into()], 20)
 }
 
 /// 向当前聊天发送文本（半自动：必须先由用户确认）
@@ -140,7 +142,7 @@ pub fn wx_send(lock: tauri::State<'_, WxLock>, text: String) -> AppResult<Value>
         .map_err(|e| AppError::Message(format!("写入临时文件失败: {e}")))?;
 
     let result = run_bridge(
-        &lock,
+        &lock.0,
         &["send".into(), text_path.to_string_lossy().to_string()],
         25,
     );
@@ -173,7 +175,15 @@ pub async fn wx_suggest(
     lock: tauri::State<'_, WxLock>,
     extra_context: Option<String>,
 ) -> AppResult<Value> {
-    let current = run_bridge(&lock, &["current".into()], 20)?;
+    // 关键：桥接是阻塞 IO（open -W 会等进程结束），必须放到 blocking 线程池，
+    // 否则会占死 async worker，导致界面卡住/命令超时。
+    let lock_arc = lock.0.clone();
+    let current = tauri::async_runtime::spawn_blocking(move || {
+        run_bridge(&lock_arc, &["current".into()], 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("读取任务失败: {e}")))??;
+
     let (chat_title, last_text, context, cands) = suggest_from_current(&app, &current, extra_context).await?;
     Ok(serde_json::json!({
         "chatTitle": chat_title,
@@ -186,7 +196,6 @@ pub async fn wx_suggest(
 // ==================== 全自动（白名单）====================
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -268,7 +277,7 @@ pub fn wx_select(lock: tauri::State<'_, WxLock>, name: String) -> AppResult<Valu
     let stamp = chrono::Local::now().timestamp_micros();
     let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
     std::fs::write(&p, &name).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
-    let r = run_bridge(&lock, &["select".into(), p.to_string_lossy().to_string()], 20);
+    let r = run_bridge(&lock.0, &["select".into(), p.to_string_lossy().to_string()], 20);
     let _ = std::fs::remove_file(&p);
     r
 }
@@ -351,7 +360,12 @@ pub fn wx_auto_start(
 
             // 拉会话列表
             let lock = app2.state::<WxLock>();
-            let list = run_bridge(&lock, &["list".into()], 20);
+            let lock_arc = lock.0.clone();
+            let list = tauri::async_runtime::spawn_blocking(move || {
+                run_bridge(&lock_arc, &["list".into()], 20)
+            })
+            .await
+            .unwrap_or_else(|e| Err(AppError::Message(format!("任务失败: {e}"))));
             match list {
                 Ok(v) => {
                     let chats = v.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
@@ -396,7 +410,13 @@ pub fn wx_auto_start(
                             let stamp = chrono::Local::now().timestamp_micros();
                             let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
                             let _ = std::fs::write(&p, &name);
-                            let r = run_bridge(&lock, &["select".into(), p.to_string_lossy().to_string()], 20);
+                            let la = lock.0.clone();
+                            let ps = p.to_string_lossy().to_string();
+                            let r = tauri::async_runtime::spawn_blocking(move || {
+                                run_bridge(&la, &["select".into(), ps], 20)
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(AppError::Message(format!("任务失败: {e}"))));
                             let _ = std::fs::remove_file(&p);
                             r
                         };
@@ -406,7 +426,13 @@ pub fn wx_auto_start(
                         }
 
                         // 读消息
-                        let cur = match run_bridge(&lock, &["current".into()], 20) {
+                        let la2 = lock.0.clone();
+                        let cur_res = tauri::async_runtime::spawn_blocking(move || {
+                            run_bridge(&la2, &["current".into()], 20)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(AppError::Message(format!("任务失败: {e}"))));
+                        let cur = match cur_res {
                             Ok(v) => v,
                             Err(e) => { push_log(&st, &name, "error", &format!("读取失败: {e}")); continue; }
                         };
@@ -441,7 +467,12 @@ pub fn wx_auto_start(
                         }
 
                         // 发送
-                        match send_text(&lock, &text) {
+                        let la3 = lock.0.clone();
+                        let tx = text.clone();
+                        let send_res = tauri::async_runtime::spawn_blocking(move || send_text(&la3, &tx))
+                            .await
+                            .unwrap_or_else(|e| Err(AppError::Message(format!("任务失败: {e}"))));
+                        match send_res {
                             Ok(_) => {
                                 let mut sent = st.sent_today.lock().unwrap();
                                 sent.1 += 1;
@@ -559,7 +590,7 @@ async fn generate_reply(app: &tauri::AppHandle, current: &Value) -> AppResult<Si
 }
 
 /// 自动回复用：发送
-fn send_text(lock: &WxLock, text: &str) -> AppResult<Value> {
+fn send_text(lock: &Arc<Mutex<()>>, text: &str) -> AppResult<Value> {
     let stamp = chrono::Local::now().timestamp_micros();
     let p = std::env::temp_dir().join(format!("wxsend_{stamp}.txt"));
     std::fs::write(&p, text).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
