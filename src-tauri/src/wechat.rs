@@ -37,58 +37,129 @@ fn bridge_app() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-fn run_bridge(lock: &Arc<Mutex<()>>, args: &[String], timeout_secs: u64) -> AppResult<Value> {
-    let _guard = lock.lock().map_err(|_| AppError::Message("桥接锁异常".into()))?;
+/// 常驻桥接守护目录
+fn bridge_dirs() -> (PathBuf, PathBuf) {
+    let base = std::env::temp_dir();
+    (base.join("wxbridge_in"), base.join("wxbridge_out"))
+}
+
+/// 确保常驻服务在跑（首次启动约 1 秒，之后毫秒级）
+fn ensure_daemon() -> AppResult<()> {
+    use std::io::Write;
+
+    let (in_dir, out_dir) = bridge_dirs();
+    std::fs::create_dir_all(&in_dir).ok();
+    std::fs::create_dir_all(&out_dir).ok();
+
+    // 已有进程且能 ping 通 → 直接复用
+    if send_cmd_raw("ping", serde_json::json!({}), 900).is_ok() {
+        return Ok(());
+    }
+
+    // 清理僵尸 pid
+    let pid_file = std::env::temp_dir().join("wxbridge.pid");
+    let _ = std::fs::remove_file(&pid_file);
+    let _ = std::fs::remove_file(&pid_file);
+    // 清空残留命令，避免旧任务污染
+    if let Ok(rd) = std::fs::read_dir(&in_dir) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 
     let app = bridge_app().ok_or_else(|| {
-        AppError::Message("未找到微信桥接组件（WxBridge）。请重新安装或联系技术支持。".into())
+        AppError::Message("未找到微信桥接组件（WxBridge），请重新安装。".into())
     })?;
 
-    // 每次用独立输出文件，避免并发覆盖
-    let stamp = chrono::Local::now().timestamp_micros();
-    let out_path = std::env::temp_dir().join(format!("wxbridge_{stamp}.json"));
-    let _ = std::fs::remove_file(&out_path);
-
     let mut cmd = Command::new("open");
-    cmd.arg("-W").arg("-n").arg("-a").arg(&app).arg("--args");
-    for a in args {
-        cmd.arg(a);
-    }
-    cmd.arg(out_path.to_string_lossy().to_string());
-
-    let child = cmd
-        .spawn()
+    cmd.arg("-n").arg("-a").arg(&app).arg("--args").arg("serve");
+    // 用 nohup 方式脱离父进程，避免随 App 退出
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.spawn()
         .map_err(|e| AppError::Message(format!("启动微信桥接失败: {e}")))?;
 
-    // 等待 open -W 返回（子进程退出）
-    let start = Instant::now();
-    let mut pid = child.id();
-    loop {
-        if start.elapsed() > Duration::from_secs(timeout_secs) {
-            // 超时：尽量清理
-            let _ = Command::new("kill").arg("-9").arg(pid.to_string()).output();
-            return Err(AppError::Message(
-                "微信桥接响应超时。请确认微信已打开并允许辅助功能权限。".into(),
-            ));
+    // 等 daemon 就绪（最多 6 秒）
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(100));
+        if send_cmd_raw("ping", serde_json::json!({}), 400).is_ok() {
+            return Ok(());
         }
-        // 检查输出是否已生成
+    }
+    Err(AppError::Message(
+        "微信桥接启动超时。请确认已给 WxBridge 授予「辅助功能」权限。".into(),
+    ))
+}
+
+/// 发一条命令并等待结果（毫秒级）
+fn send_cmd_raw(cmd: &str, extra: serde_json::Value, timeout_ms: u64) -> AppResult<Value> {
+    use std::io::Write;
+
+    let (in_dir, out_dir) = bridge_dirs();
+    std::fs::create_dir_all(&in_dir).ok();
+    std::fs::create_dir_all(&out_dir).ok();
+
+    let stamp = chrono::Local::now().timestamp_micros();
+    let id = format!("c{}", stamp);
+    let cmd_path = in_dir.join(format!("{id}.cmd"));
+    let out_path = out_dir.join(format!("{id}.json"));
+
+    let mut payload = serde_json::json!({ "cmd": cmd });
+    if let (Some(obj), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
+        for (k, v) in extra_obj {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+
+    std::fs::write(&cmd_path, payload.to_string())
+        .map_err(|e| AppError::Message(format!("写命令失败: {e}")))?;
+
+    let start = Instant::now();
+    loop {
         if out_path.exists() {
             if let Ok(txt) = std::fs::read_to_string(&out_path) {
-                let line = txt.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("");
-                if !line.trim().is_empty() {
-                    let _ = std::fs::remove_file(&out_path);
-                    let v: Value = serde_json::from_str(line)
-                        .map_err(|e| AppError::Message(format!("桥接返回格式错误: {e}")))?;
-                    if v.get("ok").and_then(|b| b.as_bool()) == Some(false) {
-                        let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or("未知错误");
-                        return Err(AppError::Message(friendly(msg)));
-                    }
-                    return Ok(v);
+                let _ = std::fs::remove_file(&out_path);
+                let v: Value = serde_json::from_str(txt.trim()).unwrap_or_else(|_| {
+                    serde_json::json!({"ok": false, "error": "桥接返回格式错误"})
+                });
+                if v.get("ok").and_then(|b| b.as_bool()) == Some(false) {
+                    let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or("未知错误");
+                    return Err(AppError::Message(friendly(msg)));
                 }
+                return Ok(v);
             }
         }
-        std::thread::sleep(Duration::from_millis(120));
-        pid = pid; // 保持变量使用，避免未使用告警
+        if start.elapsed() > Duration::from_millis(timeout_ms) {
+            let _ = std::fs::remove_file(&cmd_path);
+            return Err(AppError::Message(
+                "微信桥接响应超时。请确认微信已打开。".into(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// 统一入口：确保 daemon 在跑后发命令
+fn run_bridge(_lock: &Arc<Mutex<()>>, args: &[String], _timeout_secs: u64) -> AppResult<Value> {
+    let cmd = args.first().map(|s| s.as_str()).unwrap_or("status");
+    match cmd {
+        "status" | "current" | "list" => {
+            ensure_daemon()?;
+            send_cmd_raw(cmd, serde_json::json!({}), 8000)
+        }
+        "send" => {
+            // 兼容旧调用：args[1] 是文本文件路径
+            let text = args.get(1).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            ensure_daemon()?;
+            send_cmd_raw("send", serde_json::json!({ "text": text }), 15000)
+        }
+        "select" => {
+            let name = args.get(1).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            ensure_daemon()?;
+            send_cmd_raw("select", serde_json::json!({ "name": name.trim() }), 12000)
+        }
+        _ => Err(AppError::Message(format!("未知桥接命令: {cmd}"))),
     }
 }
 
@@ -108,46 +179,49 @@ fn friendly(msg: &str) -> String {
 
 /// 检查桥接与微信状态
 #[tauri::command]
-pub fn wx_status(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock.0, &["status".into()], 15)
+pub async fn wx_status(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run_bridge(&a, &["status".into()], 15))
+        .await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 读取当前打开的聊天（标题 + 消息列表）
 #[tauri::command]
-pub fn wx_current(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock.0, &["current".into()], 20)
+pub async fn wx_current(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run_bridge(&a, &["current".into()], 20))
+        .await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 读取会话列表（只读，不切换）
 #[tauri::command]
-pub fn wx_chats(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
-    run_bridge(&lock.0, &["list".into()], 20)
+pub async fn wx_chats(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run_bridge(&a, &["list".into()], 20))
+        .await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 向当前聊天发送文本（半自动：必须先由用户确认）
 #[tauri::command]
-pub fn wx_send(lock: tauri::State<'_, WxLock>, text: String) -> AppResult<Value> {
-    let t = text.trim();
+pub async fn wx_send(lock: tauri::State<'_, WxLock>, text: String) -> AppResult<Value> {
+    let t = text.trim().to_string();
     if t.is_empty() {
         return Err(AppError::Message("发送内容为空".into()));
     }
     if t.chars().count() > 2000 {
         return Err(AppError::Message("消息过长（超过 2000 字），请拆分".into()));
     }
-
-    // 文本走临时文件，避免中文/换行在命令行里转义出问题
-    let stamp = chrono::Local::now().timestamp_micros();
-    let text_path = std::env::temp_dir().join(format!("wxbridge_text_{stamp}.txt"));
-    std::fs::write(&text_path, t)
-        .map_err(|e| AppError::Message(format!("写入临时文件失败: {e}")))?;
-
-    let result = run_bridge(
-        &lock.0,
-        &["send".into(), text_path.to_string_lossy().to_string()],
-        25,
-    );
-    let _ = std::fs::remove_file(&text_path);
-    result
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let stamp = chrono::Local::now().timestamp_micros();
+        let p = std::env::temp_dir().join(format!("wxbridge_text_{stamp}.txt"));
+        std::fs::write(&p, &t).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
+        let r = run_bridge(&a, &["send".into(), p.to_string_lossy().to_string()], 25);
+        let _ = std::fs::remove_file(&p);
+        r
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 把聊天记录拼成给模型的上下文
@@ -273,13 +347,18 @@ fn push_log(state: &AutoState, chat: &str, action: &str, detail: &str) {
 
 /// 切换会话
 #[tauri::command]
-pub fn wx_select(lock: tauri::State<'_, WxLock>, name: String) -> AppResult<Value> {
-    let stamp = chrono::Local::now().timestamp_micros();
-    let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
-    std::fs::write(&p, &name).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
-    let r = run_bridge(&lock.0, &["select".into(), p.to_string_lossy().to_string()], 20);
-    let _ = std::fs::remove_file(&p);
-    r
+pub async fn wx_select(lock: tauri::State<'_, WxLock>, name: String) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let stamp = chrono::Local::now().timestamp_micros();
+        let p = std::env::temp_dir().join(format!("wxsel_{stamp}.txt"));
+        std::fs::write(&p, &name).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
+        let r = run_bridge(&a, &["select".into(), p.to_string_lossy().to_string()], 20);
+        let _ = std::fs::remove_file(&p);
+        r
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 读自动回复状态与日志
