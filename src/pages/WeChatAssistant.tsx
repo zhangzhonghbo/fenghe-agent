@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
+import { useApp } from "../lib/store";
 
 /**
  * 微信助手（半自动 A 版）
@@ -27,6 +28,7 @@ const TONE_STYLE: Record<string, string> = {
 
 export default function WeChatAssistant() {
   const toast = useToast();
+  const { settings } = useApp();
   const [status, setStatus] = useState<{
     trusted: boolean;
     wechatRunning: boolean;
@@ -125,6 +127,22 @@ export default function WeChatAssistant() {
             <h1 className="text-lg font-bold text-[#e6edf3]">微信助手</h1>
             <p className="text-xs text-[#8b949e]">在微信里打开对话，这里自动读取并帮你起草回复</p>
           </div>
+          {settings?.llm && (
+            <span
+              className="rounded-full px-2.5 py-1 text-xs"
+              style={{
+                background: settings.llm.mode === "ollama" ? "#d29922" + "22" : "#58a6ff22",
+                color: settings.llm.mode === "ollama" ? "#d29922" : "#58a6ff",
+              }}
+              title={
+                settings.llm.mode === "ollama"
+                  ? `本地：${settings.llm.ollamaModel}`
+                  : `${settings.llm.byokModel}`
+              }
+            >
+              {settings.llm.mode === "ollama" ? "本地模型" : "云端模型"}
+            </span>
+          )}
           <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#8b949e]">
             <input
               type="checkbox"

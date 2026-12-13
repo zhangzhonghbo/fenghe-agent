@@ -42,10 +42,27 @@ export default function Settings() {
   const [testing, setTesting] = useState(false);
   const [remote, setRemote] = useState<RemoteLinkStatus | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  // 本地模型检测
+  const [localModel, setLocalModel] = useState<{
+    mlxLmInstalled: boolean; models: string[]; serverRunning: boolean; serverModels: string[];
+    ollamaInstalled: boolean; diskFreeGb: number; diskEnough: boolean; ready: boolean;
+    nextSteps: string[]; recommended: { model: string; sizeGb: number; ramGb: number; note: string };
+    modelsDir: string; mlxEnvPath: string;
+  } | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<{ ok: boolean; models: string[]; error?: string; url: string } | null>(null);
+
+  const loadLocalModel = () => {
+    api.localModelStatus().then(setLocalModel).catch(() => setLocalModel(null));
+  };
 
   useEffect(() => {
     setForm(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (tab === "model") loadLocalModel();
+  }, [tab]);
 
   useEffect(() => {
     api.remoteStatus().then(setRemote).catch(() => {});
@@ -193,6 +210,109 @@ export default function Settings() {
                     </Field>
                   </div>
                 )}
+
+                {/* ===== 本地模型（可选备用）===== */}
+                <div className="card" style={{ marginTop: 14, background: "var(--panel-2, #0d1117)" }}>
+                  <div className="card-title" style={{ marginBottom: 8 }}>
+                    🖥️ 本地模型（可选·离线备用）
+                    {localModel && (
+                      <span
+                        style={{
+                          marginLeft: 8,
+                          fontSize: 11.5,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: localModel.ready ? "rgba(63,185,80,.15)" : "rgba(139,148,158,.15)",
+                          color: localModel.ready ? "#3fb950" : "#8b949e",
+                        }}
+                      >
+                        {localModel.ready ? "已就绪" : "未安装"}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 10, lineHeight: 1.7 }}>
+                    用你自己电脑上的模型回答，数据不出本机、不花调用费。适合隐私敏感或断网场景；
+                    但小模型（3B）质量不如云端，建议只用于简单问答。
+                  </div>
+
+                  {localModel && (
+                    <>
+                      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, marginBottom: 10 }}>
+                        <span>磁盘余量：<b style={{ color: localModel.diskEnough ? "#3fb950" : "#f85149" }}>{localModel.diskFreeGb} GB</b></span>
+                        <span>推理框架：<b style={{ color: localModel.mlxLmInstalled ? "#3fb950" : "#f85149" }}>{localModel.mlxLmInstalled ? "已装" : "未装"}</b></span>
+                        <span>本地模型：<b style={{ color: localModel.models.length ? "#3fb950" : "#f85149" }}>{localModel.models.length ? `${localModel.models.length} 个` : "无"}</b></span>
+                        <span>本地服务：<b style={{ color: localModel.serverRunning ? "#3fb950" : "#8b949e" }}>{localModel.serverRunning ? "运行中" : "未启动"}</b></span>
+                      </div>
+
+                      {localModel.models.length > 0 && (
+                        <div style={{ fontSize: 11.5, color: "var(--muted)", marginBottom: 8 }}>
+                          已下载：{localModel.models.join("、")}
+                        </div>
+                      )}
+
+                      {localModel.nextSteps.length > 0 && (
+                        <div style={{ fontSize: 11.5, lineHeight: 1.9, color: "var(--muted)", marginBottom: 10, whiteSpace: "pre-wrap" }}>
+                          {localModel.nextSteps.join("\n")}
+                        </div>
+                      )}
+
+                      {!localModel.diskEnough && (
+                        <div style={{ fontSize: 11.5, color: "#d29922", marginBottom: 8 }}>
+                          ⚠️ 磁盘不足：本地模型需至少 4GB 余量。当前仅 {localModel.diskFreeGb} GB，请先清理。
+                          推荐模型 {localModel.recommended.model}（{localModel.recommended.sizeGb}GB，需 {localModel.recommended.ramGb}GB 内存）。
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button className="btn" onClick={loadLocalModel}>重新检测</button>
+                        <button
+                          className="btn"
+                          disabled={probing}
+                          onClick={async () => {
+                            setProbing(true);
+                            try {
+                              const r = await api.localModelProbe(llm.byokEndpoint || "http://127.0.0.1:8080");
+                              setProbeResult(r);
+                            } catch (e) {
+                              setProbeResult({ ok: false, models: [], url: "", error: String(e) });
+                            } finally {
+                              setProbing(false);
+                            }
+                          }}
+                        >
+                          {probing ? "测试中…" : "测试当前接口地址"}
+                        </button>
+                        {localModel.recommended && (
+                          <button
+                            className="btn"
+                            onClick={() => {
+                              navigator.clipboard.writeText(
+                                `${localModel.mlxEnvPath} -m pip install mlx-lm\nmlx_lm.server --model ${localModel.recommended.model} --port 8080`,
+                              );
+                              toast("ok", "安装命令已复制，粘贴到终端执行");
+                            }}
+                          >
+                            复制安装命令
+                          </button>
+                        )}
+                      </div>
+
+                      {probeResult && (
+                        <div style={{ marginTop: 8, fontSize: 11.5, color: probeResult.ok ? "#3fb950" : "#f85149" }}>
+                          {probeResult.ok
+                            ? `✅ 连通 ${probeResult.url}，可用模型：${probeResult.models.join("、") || "(未返回模型名)"}`
+                            : `❌ ${probeResult.error ?? "连接失败"}`}
+                        </div>
+                      )}
+
+                      <div style={{ marginTop: 10, fontSize: 11.5, color: "var(--muted)", lineHeight: 1.8 }}>
+                        用法：本地服务起来后，在上面「接入方式」选 <b>BYOK</b>，接口地址填
+                        <code style={{ background: "#161b22", padding: "1px 6px", borderRadius: 4, margin: "0 4px" }}>http://127.0.0.1:8080/v1</code>
+                        模型名填本地模型名即可。想切回云端，把地址改回去就行。
+                      </div>
+                    </>
+                  )}
+                </div>
 
                 <Field label={`温度 · ${llm.temperature.toFixed(2)}`} hint="越低越严谨，越高越发散">
                   <input

@@ -11,6 +11,7 @@ mod pipeline;
 mod preview;
 mod replyassist;
 mod wechat;
+mod localmodel;
 mod devenv;
 mod error;
 mod llm;
@@ -272,6 +273,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // 本地模型（可选备用）
+            localmodel::local_model_status,
+            localmodel::local_model_probe,
             // 微信桥接（半自动）
             wechat::wx_status,
             wechat::wx_current,

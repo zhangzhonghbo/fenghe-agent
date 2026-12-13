@@ -229,6 +229,27 @@ export const api = {
       context: string;
       candidates: { tone: string; text: string }[];
     }>("wx_suggest", { extraContext: extraContext ?? null }),
+  // 本地模型（可选备用）
+  localModelStatus: () =>
+    call<{
+      mlxLmInstalled: boolean;
+      mlxEnvPath: string;
+      models: string[];
+      modelsDir: string;
+      serverRunning: boolean;
+      serverModels: string[];
+      ollamaInstalled: boolean;
+      diskFreeGb: number;
+      diskEnough: boolean;
+      ready: boolean;
+      nextSteps: string[];
+      recommended: { model: string; sizeGb: number; ramGb: number; note: string };
+    }>("local_model_status"),
+  localModelProbe: (endpoint: string) =>
+    call<{ ok: boolean; status: number; models: string[]; url: string; error?: string }>(
+      "local_model_probe",
+      { endpoint },
+    ),
   wxSend: (text: string) =>
     call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
 };
