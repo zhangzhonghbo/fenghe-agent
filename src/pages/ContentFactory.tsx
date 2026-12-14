@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle, BarChart3, Check, ChevronRight, Clapperboard, Download, ExternalLink,
   FileText, Lightbulb, Loader2, MessageSquare, Plus, RefreshCw, Send, Sparkles,
-  Trash2, TrendingUp, Upload, Wand2, X,
+  Trash2, TrendingUp, Upload, Wand2, X, PenTool,
 } from "lucide-react";
 import { api } from "../lib/api";
+import HanddrawnFlow, { type HdProject } from "../components/HanddrawnFlow";
 import { onEvent } from "../lib/events";
 import { useToast } from "../components/UI";
 
@@ -18,6 +19,9 @@ type Project = {
   id: string; topicId: string; slug: string; title: string; lines: string[];
   frames: { head: string; sub: string; cards: [string, string][]; note: string }[];
   videoPath: string; duration: number; status: string; platforms: string[]; createdAt: string;
+  form?: string;
+  hdStoryboard?: { scenes?: unknown[] };
+  hdAssetDir?: string;
 };
 type Progress = { projectId: string; level: string; message: string; videoPath?: string };
 
@@ -44,6 +48,7 @@ export default function ContentFactory() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [editing, setEditing] = useState<Project | null>(null);
+  const [hdProject, setHdProject] = useState<HdProject | null>(null);
   const [pickedProject, setPickedProject] = useState<string>("");
   // CreatorHub
   const [chOk, setChOk] = useState<boolean | null>(null);
@@ -362,7 +367,11 @@ export default function ContentFactory() {
                   return (
                     <button
                       key={p.id}
-                      onClick={() => { setEditing(p); setPickedProject(p.id); }}
+                      onClick={() => {
+                        if (p.form === "handdrawn") { setHdProject(p as unknown as HdProject); setEditing(null); }
+                        else { setEditing(p); setHdProject(null); }
+                        setPickedProject(p.id);
+                      }}
                       className="w-full text-left px-3 py-2.5 transition"
                       style={{
                         background: on ? "var(--accent-soft)" : "transparent",
@@ -375,6 +384,9 @@ export default function ContentFactory() {
                       </div>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span style={{ fontSize: 10.5, color: st.color }}>{st.label}</span>
+                        {p.form === "handdrawn" && (
+                          <span style={{ fontSize: 9.5, color: "var(--violet)", fontWeight: 600 }}>手绘</span>
+                        )}
                         <span style={{ fontSize: 10.5, color: "var(--faint)" }}>{p.slug}</span>
                       </div>
                     </button>
@@ -383,6 +395,15 @@ export default function ContentFactory() {
               </div>
 
               {/* 编辑区 */}
+              {hdProject ? (
+                <div className="flex-1 min-h-0">
+                  <HanddrawnFlow
+                    project={hdProject}
+                    onBack={() => { setHdProject(null); load(); }}
+                    onDone={load}
+                  />
+                </div>
+              ) : (
               <div className="flex-1 overflow-y-auto px-5 py-4">
                 {!editing ? (
                   <p className="py-16 text-center" style={{ fontSize: 12.5, color: "var(--faint)" }}>
@@ -393,6 +414,14 @@ export default function ContentFactory() {
                     <div className="flex items-center gap-2 mb-3">
                       <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{editing.title}</span>
                       <span style={{ fontSize: 11, color: "var(--faint)" }}>{editing.slug}</span>
+                      <button
+                        onClick={() => setHdProject({ ...editing, form: "handdrawn" } as unknown as HdProject)}
+                        className="flex items-center gap-1 rounded-lg"
+                        style={{ padding: "4px 10px", fontSize: 11.5, background: "var(--violet)18", color: "var(--violet)", border: "1px solid var(--violet)44" }}
+                        title="把这条做成手绘视频"
+                      >
+                        <PenTool size={11} /> 手绘版
+                      </button>
                       <button
                         onClick={async () => {
                           const path = await api.contentExportJson(editing.id).catch(() => "");
@@ -489,6 +518,7 @@ export default function ContentFactory() {
                   </>
                 )}
               </div>
+              )}
             </div>
           </>
         )}

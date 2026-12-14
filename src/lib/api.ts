@@ -310,6 +310,21 @@ export const api = {
   contentProduce: (projectId: string) =>
     call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
   contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
+  // ===== 手绘视频 =====
+  hdCheckEnv: () => call<{ ok: boolean; projectPath: string; missing: string[] }>("hd_check_env"),
+  hdGenerateStoryboard: (projectId: string) =>
+    call<{ ok: boolean; sceneCount: number; totalDuration: number; scenes: unknown[] }>(
+      "hd_generate_storyboard", { projectId }),
+  hdGenerateAssets: (projectId: string) =>
+    call<{ ok: boolean; assetDir: string }>("hd_generate_assets", { projectId }),
+  hdRegenScene: (projectId: string, sceneId: string) =>
+    call<{ ok: boolean; sceneId: string }>("hd_regen_scene", { projectId, sceneId }),
+  hdGenerateVoice: (projectId: string) => call<{ ok: boolean }>("hd_generate_voice", { projectId }),
+  hdRender: (projectId: string, ratio?: string) =>
+    call<{ ok: boolean }>("hd_render", { projectId, ratio: ratio ?? null }),
+  hdReadImage: (projectId: string, sceneId: string, kind: "text" | "color") =>
+    call<string>("hd_read_image", { projectId, sceneId, kind }),
+  hdReveal: (projectSlug: string) => call<void>("hd_reveal", { projectSlug }),
   contentScanExisting: () =>
     call<{ imported: number; slugs: string[]; fixedStuck: number }>("content_scan_existing"),
   contentPublishPack: (projectId: string) =>

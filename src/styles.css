@@ -1078,7 +1078,7 @@ body {
   font-size: 11px; color: var(--faint); margin-top: 3px;
 }
 .memo-src {
-  max-width: 160px; overflow: hidden; textOverflow: ellipsis; white-space: nowrap;
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--surface-3); border-radius: 5px; padding: 1px 6px;
 }
 .memo-row-ops { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }

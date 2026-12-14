@@ -58,6 +58,15 @@ pub struct ContentProject {
     pub status: String,
     pub platforms: Vec<String>,
     pub created_at: String,
+    /// 视频形式：avatar（数字人，默认）| handdrawn（手绘）
+    #[serde(default)]
+    pub form: String,
+    /// 手绘分镜（scenes 数组）
+    #[serde(default)]
+    pub hd_storyboard: serde_json::Value,
+    /// 手绘素材目录（绝对路径）
+    #[serde(default)]
+    pub hd_asset_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -80,6 +89,11 @@ pub fn load_all() -> ContentStoreData {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+/// 供 handdrawn 模块复用
+pub fn save_store(d: &ContentStoreData) -> AppResult<()> {
+    save_all(d)
 }
 
 fn save_all(d: &ContentStoreData) -> AppResult<()> {
@@ -685,6 +699,9 @@ pub async fn content_generate_script(
         status: "ready".into(),
         platforms: vec![],
         created_at: now(),
+        form: "avatar".into(),
+        hd_storyboard: serde_json::json!(null),
+        hd_asset_dir: String::new(),
     };
 
     // 存起来并更新选题状态
@@ -1006,6 +1023,9 @@ pub fn content_scan_existing(state: State<'_, ContentStore>) -> AppResult<serde_
             status: "ready".into(),
             platforms: vec![],
             created_at: now(),
+            form: "avatar".into(),
+            hd_storyboard: serde_json::json!(null),
+            hd_asset_dir: String::new(),
         });
         imported.push(slug);
     }

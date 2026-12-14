@@ -15,6 +15,7 @@ mod localmodel;
 mod objection;
 mod content;
 mod creatorhub;
+mod handdrawn;
 mod devenv;
 mod error;
 mod llm;
@@ -295,6 +296,14 @@ pub fn run() {
             wechat::wx_auto_config,
             wechat::wx_auto_status,
             wechat::wx_select,
+            handdrawn::hd_check_env,
+            handdrawn::hd_generate_storyboard,
+            handdrawn::hd_generate_assets,
+            handdrawn::hd_regen_scene,
+            handdrawn::hd_render,
+            handdrawn::hd_reveal,
+            handdrawn::hd_read_image,
+            handdrawn::hd_generate_voice,
             creatorhub::ch_health,
             creatorhub::ch_login,
             creatorhub::ch_logout,
