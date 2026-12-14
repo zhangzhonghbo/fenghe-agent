@@ -210,6 +210,7 @@ fn storyboard_to_plan(scenes: &[Value]) -> Value {
             "shot": s.get("shot").and_then(|v| v.as_str()).unwrap_or("中景"),
             "person": s.get("person").cloned().unwrap_or(json!(true)),
             "strength": 0.42,
+            "duration_sec": s.get("duration_sec").cloned().unwrap_or(json!(0.0)),
         })
     }).collect();
     json!({ "scenes": plan_scenes })
