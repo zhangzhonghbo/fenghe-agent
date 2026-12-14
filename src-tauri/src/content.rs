@@ -1190,6 +1190,56 @@ fn direction_spec(dir: &str) -> (&'static str, &'static str, &'static str, &'sta
     }
 }
 
+/// 抽取文本中的阿拉伯数字与中文数字串，用于一致性校验
+fn extract_numbers(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let cn_digits = "零一二三四五六七八九十百千万亿两";
+
+    // 阿拉伯数字
+    let mut cur = String::new();
+    for c in &chars {
+        if c.is_ascii_digit() {
+            cur.push(*c);
+        } else if !cur.is_empty() {
+            out.push(cur.clone());
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() { out.push(cur); }
+
+    // 中文数字串（连续的中文数字字符合并）
+    let mut cur2 = String::new();
+    for c in &chars {
+        if cn_digits.contains(*c) {
+            cur2.push(*c);
+        } else if !cur2.is_empty() {
+            if cur2.chars().count() >= 2 { out.push(cur2.clone()); }
+            cur2.clear();
+        }
+    }
+    if cur2.chars().count() >= 2 { out.push(cur2); }
+
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// 校验优化后的文案是否丢失/篡改了原文的数字
+fn number_consistency(original: &str, optimized: &str) -> Option<String> {
+    let o = extract_numbers(original);
+    let n = extract_numbers(optimized);
+    let missing: Vec<&String> = o.iter().filter(|x| !n.contains(x)).collect();
+    if missing.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "原文的数字在优化后丢失或被改：{}",
+            missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("、")
+        ))
+    }
+}
+
 /// 合规自检：优化后不能出现诱导/承诺词
 fn compliance_check(text: &str) -> Option<String> {
     const BANNED: &[&str] = &[
@@ -1350,11 +1400,14 @@ pub async fn content_optimize_script(
         "{persona}\n\
          {kb_part}\n\
          【本次优化方向】{dir_hint}\n\n\
-         硬性规则：\n\
-         1. 必须输出 4 段，结构不变（钩子/痛点/方法/收束）\n\
-         2. 每段 35-60 字\n\
-         3. 事实、数字、承诺口径一个字都不能改\n\
-         4. 禁止标题党、禁止承诺效果、禁止玄学术语\n\n\
+         硬性规则（违反即失败）：\n\
+         1. 必须输出 4 段，**每段的主题内容和顺序都不能变**：\n\
+            段1 只保留原段1的内容，段2 只保留原段2，以此类推。\n\
+            禁止把段2的内容挪到段3，禁止合并或拆分段落。\n\
+         2. **所有数字必须一字不差保留**（九十天就是九十天，不能写成九天；三倍就是三倍）\n\
+         3. 每段 35-60 字\n\
+         4. 事实、承诺口径一个字都不能改；只改说法，不改信息\n\
+         5. 禁止标题党、禁止承诺效果、禁止玄学术语\n\n\
          输出严格 JSON，不要其他文字：\n\
          {{\"lines\":[\"段1\",\"段2\",\"段3\",\"段4\"],\"note\":\"一句话说明改了什么\"}}"
     );
@@ -1390,14 +1443,20 @@ pub async fn content_optimize_script(
     }
 
     let note = parsed.get("note").and_then(|n| n.as_str()).unwrap_or("").to_string();
-    let warn = compliance_check(&lines.join(""));
+
+    // 双重校验：合规词 + 数字一致性
+    let original_text = project.lines.join("");
+    let optimized_text = lines.join("");
+    let mut warns: Vec<String> = Vec::new();
+    if let Some(w) = compliance_check(&optimized_text) { warns.push(w); }
+    if let Some(w) = number_consistency(&original_text, &optimized_text) { warns.push(w); }
 
     Ok(json!({
         "ok": true,
         "original": project.lines,
         "optimized": lines,
         "note": note,
-        "warning": warn,
+        "warning": if warns.is_empty() { None } else { Some(warns.join("；")) },
         "direction": direction,
     }))
 }
@@ -1432,6 +1491,31 @@ mod optimize_tests {
             let (a1, h1, a2, h2) = direction_spec(d);
             assert!(!a1.is_empty() && !h1.is_empty() && !a2.is_empty() && !h2.is_empty());
         }
+    }
+
+    #[test]
+    fn test_extract_numbers() {
+        let v = extract_numbers("超过九十天的应收，占比三倍，还有 90 天的账期");
+        assert!(v.contains(&"九十".to_string()), "应提取中文数字: {v:?}");
+        assert!(v.contains(&"90".to_string()), "应提取阿拉伯数字: {v:?}");
+    }
+
+    #[test]
+    fn test_number_consistency_catches_loss() {
+        // 九十天被改成九天 → 必须报出问题
+        let orig = "超过九十天的应收";
+        let bad = "超过九天的应收";
+        assert!(number_consistency(orig, bad).is_some(), "丢失中文数字应报警");
+
+        // 数字保留 → 无问题
+        let good = "账龄超过九十天的应收款";
+        assert!(number_consistency(orig, good).is_none());
+    }
+
+    #[test]
+    fn test_number_consistency_arabic() {
+        assert!(number_consistency("账龄超过 90 天", "账龄超过 9 天").is_some());
+        assert!(number_consistency("账龄超过 90 天", "账龄超过 90 天").is_none());
     }
 
     #[test]
