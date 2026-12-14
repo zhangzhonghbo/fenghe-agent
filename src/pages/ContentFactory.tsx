@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import HanddrawnFlow, { type HdProject } from "../components/HanddrawnFlow";
+import OptimizeModal, { type Direction } from "../components/OptimizeModal";
 import { onEvent } from "../lib/events";
 import { useToast } from "../components/UI";
 
@@ -69,6 +70,13 @@ export default function ContentFactory() {
   } | null>(null);
   const [packBusy, setPackBusy] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // 优化弹窗
+  const [opt, setOpt] = useState<
+    | { kind: "topic"; topicId: string; original: string; candidates: { title: string; reason: string; warning?: string | null }[]; direction: Direction }
+    | { kind: "script"; projectId: string; original: string[]; optimized: string[]; note: string; warning?: string | null; direction: Direction }
+    | null
+  >(null);
+  const [optBusy, setOptBusy] = useState(false);
   const unlisten = useRef<null | (() => void)>(null);
 
   const load = useCallback(async () => {
@@ -143,6 +151,38 @@ export default function ContentFactory() {
     }
   }
 
+  async function optimizeTopic(topicId: string, direction: Direction) {
+    setOptBusy(true);
+    try {
+      const r = await api.contentOptimizeTopic(topicId, direction);
+      setOpt({
+        kind: "topic", topicId,
+        original: r.original.title,
+        candidates: r.candidates,
+        direction,
+      });
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setOptBusy(false); }
+  }
+
+  async function optimizeScript(projectId: string, direction: Direction) {
+    setOptBusy(true);
+    try {
+      const r = await api.contentOptimizeScript(projectId, direction);
+      setOpt({
+        kind: "script", projectId,
+        original: r.original,
+        optimized: r.optimized,
+        note: r.note,
+        warning: r.warning,
+        direction,
+      });
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setOptBusy(false); }
+  }
+
   async function makeScript(topicId: string) {
     setBusy(`script-${topicId}`);
     try {
@@ -177,6 +217,49 @@ export default function ContentFactory() {
   };
 
   return (
+    <>
+    {opt && opt.kind === "topic" && (
+      <OptimizeModal
+        kind="topic"
+        direction={opt.direction}
+        busy={optBusy}
+        original={opt.original}
+        candidates={opt.candidates}
+        onPick={async (title: string) => {
+          try {
+            await api.contentApplyTopic(opt.topicId, title);
+            toast("ok", "选题已更新");
+            setOpt(null);
+            load();
+          } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+        }}
+        onRetry={(d: Direction) => optimizeTopic(opt.topicId, d)}
+        onClose={() => setOpt(null)}
+      />
+    )}
+    {opt && opt.kind === "script" && (
+      <OptimizeModal
+        kind="script"
+        direction={opt.direction}
+        busy={optBusy}
+        original={opt.original}
+        optimized={opt.optimized}
+        note={opt.note}
+        warning={opt.warning}
+        onPick={async () => {
+          try {
+            await api.contentApplyScript(opt.projectId, opt.optimized);
+            toast("ok", "文案已更新");
+            const newLines = opt.optimized;
+            setOpt(null);
+            load();
+            setEditing((p) => (p ? { ...p, lines: newLines } : p));
+          } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+        }}
+        onRetry={(d: Direction) => optimizeScript(opt.projectId, d)}
+        onClose={() => setOpt(null)}
+      />
+    )}
     <div className="h-full flex overflow-hidden" style={{ background: "var(--bg-page)" }}>
       {/* 左侧流水线导航 */}
       <div
@@ -309,6 +392,15 @@ export default function ContentFactory() {
                       <span className="rounded shrink-0" style={{ padding: "2px 7px", fontSize: 10.5, background: `${st.color}14`, color: st.color }}>
                         {st.label}
                       </span>
+                      <button
+                        onClick={() => optimizeTopic(t.id, "sharper")}
+                        disabled={!!busy || optBusy}
+                        className="flex items-center gap-1 rounded-lg shrink-0"
+                        style={{ padding: "5px 10px", fontSize: 11.5, background: "var(--violet)14", color: "var(--violet)", border: "1px solid var(--violet)44" }}
+                        title="用智能体优化这个选题"
+                      >
+                        <Sparkles size={11} /> 优化
+                      </button>
                       {!done ? (
                         <button
                           onClick={() => makeScript(t.id)}
@@ -414,6 +506,15 @@ export default function ContentFactory() {
                     <div className="flex items-center gap-2 mb-3">
                       <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{editing.title}</span>
                       <span style={{ fontSize: 11, color: "var(--faint)" }}>{editing.slug}</span>
+                      <button
+                        onClick={() => optimizeScript(editing.id, "casual")}
+                        disabled={optBusy}
+                        className="flex items-center gap-1 rounded-lg"
+                        style={{ padding: "4px 10px", fontSize: 11.5, background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-line)" }}
+                        title="用智能体润色文案"
+                      >
+                        <Sparkles size={11} /> 优化文案
+                      </button>
                       <button
                         onClick={() => setHdProject({ ...editing, form: "handdrawn" } as unknown as HdProject)}
                         className="flex items-center gap-1 rounded-lg"
@@ -810,5 +911,6 @@ export default function ContentFactory() {
         )}
       </div>
     </div>
+    </>
   );
 }

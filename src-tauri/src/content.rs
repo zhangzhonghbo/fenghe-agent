@@ -5,6 +5,7 @@
 
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::State;
 
@@ -1142,4 +1143,301 @@ pub fn content_open_video(path: String) -> AppResult<()> {
             .map_err(|e| AppError::Message(format!("打开视频失败: {e}")))?;
     }
     Ok(())
+}
+
+// ==================== 智能体优化（选题 / 文案）====================
+
+/// 读岗位指令（agent 当提示词模板用，不跑完整 agent 循环）
+fn agent_persona(app: &tauri::AppHandle, agent_id: &str) -> String {
+    use tauri::Manager;
+    let st = app.state::<crate::agents::AgentCardStore>();
+    let cards = st.0.lock().unwrap().clone();
+    cards
+        .iter()
+        .find(|a| a.id == agent_id)
+        .filter(|a| !a.system_extra.trim().is_empty())
+        .map(|a| format!("\n【岗位设定：{}】\n{}\n", a.name, a.system_extra))
+        .unwrap_or_default()
+}
+
+/// 优化方向 → (用于选题的 agent, 选题侧指令, 用于文案的 agent, 文案侧指令)
+fn direction_spec(dir: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match dir {
+        "sharper" => (
+            "ct-hook", "往痛处打：让目标客户一眼觉得「说的就是我」。可以加具体处境，但不要夸张。",
+            "ct-hook", "只改第一段，让开头更抓人。其余三段保持原样。",
+        ),
+        "concrete" => (
+            "ct-topic", "加具体锚点：时间、金额、比例、数量。把抽象的换成看得见的。",
+            "ct-polish", "把抽象表述换成具体场景或数字，但绝不许编造事实。",
+        ),
+        "contrarian" => (
+            "ct-hook", "反常识切入：说出跟行业共识相反的一句话，然后能自圆其说。",
+            "ct-hook", "把第一段改成反常识开头，让人停下来。",
+        ),
+        "shorter" => (
+            "ct-topic", "砍短：去掉修饰词，保留主干，控制在 10 字内。",
+            "ct-polish", "全文砍短约 15%，去掉可有可无的字，事实一个不能少。",
+        ),
+        "casual" => (
+            "ct-topic", "更像老板自己会说的话，少用书面词。",
+            "ct-polish", "全改口语：拆长句、删书面词、加自然停顿。",
+        ),
+        _ => (
+            "ct-topic", "综合优化：更准、更有力。",
+            "ct-polish", "综合润色：更顺、更口语。",
+        ),
+    }
+}
+
+/// 合规自检：优化后不能出现诱导/承诺词
+fn compliance_check(text: &str) -> Option<String> {
+    const BANNED: &[&str] = &[
+        "必成", "包赚", "保证有效", "稳赚", "一定成功", "百分百",
+        "震惊", "必看", "不看后悔", "扣1", "领取", "免费送",
+    ];
+    for b in BANNED {
+        if text.contains(b) {
+            return Some(format!("含违规词「{b}」"));
+        }
+    }
+    None
+}
+
+/// 优化选题：返回 3 个候选（不落盘，由用户选择后再 apply）
+#[tauri::command]
+pub async fn content_optimize_topic(
+    app: tauri::AppHandle,
+    topic_id: String,
+    direction: String,
+) -> AppResult<serde_json::Value> {
+    use tauri::Manager;
+
+    let state = app.state::<ContentStore>();
+    let topic = {
+        let d = state.0.lock().unwrap();
+        d.topics.iter().find(|x| x.id == topic_id).cloned()
+    }
+    .ok_or_else(|| AppError::Message("找不到该选题".into()))?;
+
+    let (agent_id, dir_hint, _, _) = direction_spec(&direction);
+    let persona = agent_persona(&app, agent_id);
+
+    // 知识库注入
+    let kb_state = app.state::<crate::kb::KbStore>();
+    let items = kb_state.0.lock().unwrap().clone();
+    let kb_block = crate::kb::build_context_block(&items, &topic.title, 600);
+    let kb_part = if kb_block.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【业务背景】\n{kb_block}\n")
+    };
+
+    let system = format!(
+        "{persona}\n\
+         你是短视频选题优化师。老板做东方决策思维，面向中小老板。\n\
+         {kb_part}\n\
+         【本次优化方向】{dir_hint}\n\n\
+         要求：\n\
+         1. 必须保留原选题的核心意思，不能换成另一个话题\n\
+         2. 标题 ≤14 字，直接说人话\n\
+         3. 禁止标题党、禁止承诺效果、禁止玄学术语\n\
+         4. 每个候选写明用了什么手法（一句话）\n\n\
+         输出严格 JSON 数组，3 个候选，不要其他文字：\n\
+         [{{\"title\":\"...\",\"reason\":\"...\"}}]"
+    );
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(
+        &settings,
+        &[
+            crate::llm::LlmMessage::system(system),
+            crate::llm::LlmMessage::user(format!(
+                "原选题：{}\n客户原话：{}",
+                topic.title,
+                if topic.detail.is_empty() { "（无）" } else { &topic.detail }
+            )),
+        ],
+        None,
+    ).await?;
+
+    let raw = outcome.content;
+    let arr = {
+        let s = raw.trim();
+        if let (Some(a), Some(b)) = (s.find('['), s.rfind(']')) { &s[a..=b] } else { s }
+    };
+    let parsed: Vec<Value> = serde_json::from_str(arr).unwrap_or_default();
+
+    let mut candidates = Vec::new();
+    for v in parsed.into_iter().take(3) {
+        let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+        if title.is_empty() || title.chars().count() > 20 { continue; }
+        let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+        let warn = compliance_check(&title);
+        candidates.push(json!({
+            "title": title,
+            "reason": reason,
+            "warning": warn,
+        }));
+    }
+    if candidates.is_empty() {
+        return Err(AppError::Message("没有生成出可用候选，请换个方向再试".into()));
+    }
+
+    Ok(json!({
+        "ok": true,
+        "original": { "title": topic.title, "detail": topic.detail },
+        "direction": direction,
+        "candidates": candidates,
+    }))
+}
+
+/// 采纳某个选题候选
+#[tauri::command]
+pub fn content_apply_topic(
+    state: State<'_, ContentStore>,
+    topic_id: String,
+    title: String,
+) -> AppResult<Vec<Topic>> {
+    let t = title.trim();
+    if t.is_empty() {
+        return Err(AppError::Message("标题不能为空".into()));
+    }
+    let mut d = state.0.lock().unwrap();
+    if let Some(topic) = d.topics.iter_mut().find(|x| x.id == topic_id) {
+        topic.title = t.to_string();
+    } else {
+        return Err(AppError::Message("找不到该选题".into()));
+    }
+    save_all(&d)?;
+    Ok(d.topics.clone())
+}
+
+/// 优化文案：返回优化后的 4 段 + 说明
+#[tauri::command]
+pub async fn content_optimize_script(
+    app: tauri::AppHandle,
+    project_id: String,
+    direction: String,
+) -> AppResult<serde_json::Value> {
+    use tauri::Manager;
+
+    let state = app.state::<ContentStore>();
+    let project = {
+        let d = state.0.lock().unwrap();
+        d.projects.iter().find(|x| x.id == project_id).cloned()
+    }
+    .ok_or_else(|| AppError::Message("找不到项目".into()))?;
+
+    if project.lines.len() != 4 {
+        return Err(AppError::Message("需要先有 4 段口播稿".into()));
+    }
+
+    let (_, _, agent_id, dir_hint) = direction_spec(&direction);
+    let persona = agent_persona(&app, agent_id);
+
+    let kb_state = app.state::<crate::kb::KbStore>();
+    let items = kb_state.0.lock().unwrap().clone();
+    let kb_block = crate::kb::build_context_block(&items, &project.title, 600);
+    let kb_part = if kb_block.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【业务事实（不能改错）】\n{kb_block}\n")
+    };
+
+    let system = format!(
+        "{persona}\n\
+         {kb_part}\n\
+         【本次优化方向】{dir_hint}\n\n\
+         硬性规则：\n\
+         1. 必须输出 4 段，结构不变（钩子/痛点/方法/收束）\n\
+         2. 每段 35-60 字\n\
+         3. 事实、数字、承诺口径一个字都不能改\n\
+         4. 禁止标题党、禁止承诺效果、禁止玄学术语\n\n\
+         输出严格 JSON，不要其他文字：\n\
+         {{\"lines\":[\"段1\",\"段2\",\"段3\",\"段4\"],\"note\":\"一句话说明改了什么\"}}"
+    );
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(
+        &settings,
+        &[
+            crate::llm::LlmMessage::system(system),
+            crate::llm::LlmMessage::user(format!(
+                "标题：{}\n\n原口播稿：\n{}",
+                project.title,
+                project.lines.join("\n")
+            )),
+        ],
+        None,
+    ).await?;
+
+    let raw = outcome.content;
+    let json_str = {
+        let s = raw.trim();
+        if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) { &s[a..=b] } else { s }
+    };
+    let parsed: Value = serde_json::from_str(json_str)
+        .map_err(|e| AppError::Message(format!("模型返回格式不对：{e}")))?;
+
+    let lines: Vec<String> = parsed.get("lines").and_then(|l| l.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if lines.len() != 4 {
+        return Err(AppError::Message("优化结果不是 4 段，请重试".into()));
+    }
+
+    let note = parsed.get("note").and_then(|n| n.as_str()).unwrap_or("").to_string();
+    let warn = compliance_check(&lines.join(""));
+
+    Ok(json!({
+        "ok": true,
+        "original": project.lines,
+        "optimized": lines,
+        "note": note,
+        "warning": warn,
+        "direction": direction,
+    }))
+}
+
+/// 采纳优化后的文案
+#[tauri::command]
+pub fn content_apply_script(
+    state: State<'_, ContentStore>,
+    project_id: String,
+    lines: Vec<String>,
+) -> AppResult<Vec<ContentProject>> {
+    if lines.len() != 4 {
+        return Err(AppError::Message("必须是 4 段".into()));
+    }
+    let mut d = state.0.lock().unwrap();
+    if let Some(p) = d.projects.iter_mut().find(|x| x.id == project_id) {
+        p.lines = lines;
+    } else {
+        return Err(AppError::Message("找不到项目".into()));
+    }
+    save_all(&d)?;
+    Ok(d.projects.clone())
+}
+
+#[cfg(test)]
+mod optimize_tests {
+    use super::*;
+
+    #[test]
+    fn test_direction_spec_all() {
+        for d in ["sharper", "concrete", "contrarian", "shorter", "casual", "unknown"] {
+            let (a1, h1, a2, h2) = direction_spec(d);
+            assert!(!a1.is_empty() && !h1.is_empty() && !a2.is_empty() && !h2.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_compliance_blocks_banned() {
+        assert!(compliance_check("这个办法必成").is_some());
+        assert!(compliance_check("扣1领资料").is_some());
+        assert!(compliance_check("账上没钱先别借钱").is_none());
+    }
 }

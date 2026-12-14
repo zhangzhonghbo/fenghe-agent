@@ -331,6 +331,27 @@ export const api = {
   hdReadImage: (projectId: string, sceneId: string, kind: "text" | "color") =>
     call<string>("hd_read_image", { projectId, sceneId, kind }),
   hdReveal: (projectSlug: string) => call<void>("hd_reveal", { projectSlug }),
+  // 智能体优化
+  contentOptimizeTopic: (topicId: string, direction: string) =>
+    call<{
+      ok: boolean;
+      original: { title: string; detail: string };
+      direction: string;
+      candidates: { title: string; reason: string; warning?: string | null }[];
+    }>("content_optimize_topic", { topicId, direction }),
+  contentApplyTopic: (topicId: string, title: string) =>
+    call<unknown[]>("content_apply_topic", { topicId, title }),
+  contentOptimizeScript: (projectId: string, direction: string) =>
+    call<{
+      ok: boolean;
+      original: string[];
+      optimized: string[];
+      note: string;
+      warning?: string | null;
+      direction: string;
+    }>("content_optimize_script", { projectId, direction }),
+  contentApplyScript: (projectId: string, lines: string[]) =>
+    call<unknown[]>("content_apply_script", { projectId, lines }),
   contentScanExisting: () =>
     call<{ imported: number; slugs: string[]; fixedStuck: number }>("content_scan_existing"),
   contentPublishPack: (projectId: string) =>
