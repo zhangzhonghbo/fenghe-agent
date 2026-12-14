@@ -320,8 +320,14 @@ export const api = {
   hdRegenScene: (projectId: string, sceneId: string) =>
     call<{ ok: boolean; sceneId: string }>("hd_regen_scene", { projectId, sceneId }),
   hdGenerateVoice: (projectId: string) => call<{ ok: boolean }>("hd_generate_voice", { projectId }),
-  hdRender: (projectId: string, ratio?: string) =>
-    call<{ ok: boolean }>("hd_render", { projectId, ratio: ratio ?? null }),
+  hdRender: (projectId: string, opts?: { ratio?: string; transition?: string; withIntro?: boolean; withBgm?: boolean }) =>
+    call<{ ok: boolean }>("hd_render", {
+      projectId,
+      ratio: opts?.ratio ?? null,
+      transition: opts?.transition ?? null,
+      withIntro: opts?.withIntro ?? null,
+      withBgm: opts?.withBgm ?? null,
+    }),
   hdReadImage: (projectId: string, sceneId: string, kind: "text" | "color") =>
     call<string>("hd_read_image", { projectId, sceneId, kind }),
   hdReveal: (projectSlug: string) => call<void>("hd_reveal", { projectSlug }),

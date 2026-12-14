@@ -44,6 +44,9 @@ export default function HanddrawnFlow({ project, onDone, onBack }: Props) {
   const [reviewIdx, setReviewIdx] = useState(0);
   const [imgs, setImgs] = useState<Record<string, { text?: string; color?: string }>>({});
   const [ratio, setRatio] = useState<"3:4" | "9:16">("3:4");
+  const [transition, setTransition] = useState<"cut" | "page-flip">("page-flip");
+  const [withIntro, setWithIntro] = useState(true);
+  const [withBgm, setWithBgm] = useState(true);
   const unlisten = useRef<null | (() => void)>(null);
 
   // 进度订阅
@@ -128,7 +131,7 @@ export default function HanddrawnFlow({ project, onDone, onBack }: Props) {
   async function render() {
     setBusy("render");
     try {
-      await api.hdRender(project.id, ratio);
+      await api.hdRender(project.id, { ratio, transition, withIntro, withBgm });
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
       setBusy("");
@@ -162,6 +165,19 @@ export default function HanddrawnFlow({ project, onDone, onBack }: Props) {
             <option value="3:4">3:4 画册感</option>
             <option value="9:16">9:16 满屏</option>
           </select>
+          <select value={transition} onChange={(e) => setTransition(e.target.value as "cut" | "page-flip")}
+            style={{ fontSize: 11.5, padding: "3px 8px", borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" }}>
+            <option value="page-flip">翻页转场</option>
+            <option value="cut">硬切</option>
+          </select>
+          <label className="flex items-center gap-1 cursor-pointer" style={{ fontSize: 11, color: "var(--text-dim)" }}>
+            <input type="checkbox" checked={withIntro} onChange={(e) => setWithIntro(e.target.checked)} style={{ accentColor: "var(--accent)" }} />
+            片头片尾
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer" style={{ fontSize: 11, color: "var(--text-dim)" }}>
+            <input type="checkbox" checked={withBgm} onChange={(e) => setWithBgm(e.target.checked)} style={{ accentColor: "var(--accent)" }} />
+            BGM
+          </label>
         </div>
       </div>
 

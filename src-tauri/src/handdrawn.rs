@@ -387,6 +387,9 @@ pub async fn hd_render(
     app: AppHandle,
     project_id: String,
     ratio: Option<String>,
+    transition: Option<String>,
+    with_intro: Option<bool>,
+    with_bgm: Option<bool>,
 ) -> AppResult<Value> {
     let state = app.state::<crate::content::ContentStore>();
     let (slug, title, scenes) = {
@@ -418,19 +421,55 @@ pub async fn hd_render(
     let plan_path = dir.join("plan.json");
     let sb_path = proj.join(format!("storyboard_hd_{slug}.json"));
 
-    // 1) 构建 storyboard
-    run_py(&proj.join("scripts/hd_build_storyboard.py"), &[
-        "--plan".into(), plan_path.to_string_lossy().to_string(),
-        "--asset-rel".into(), format!("assets/generated/agnes/hd-{slug}"),
-        "--title".into(), title.clone(),
-        "--out".into(), sb_path.to_string_lossy().to_string(),
-        "--ratio".into(), ratio.clone(),
-    ])?;
+    // 1) 片头片尾（本地字体排版，零错字）
+    let mut intro_rel = String::new();
+    let mut outro_rel = String::new();
+    if with_intro.unwrap_or(true) {
+        let hook = {
+            let d = state.0.lock().unwrap();
+            d.projects.iter().find(|x| x.id == project_id)
+                .and_then(|p| p.lines.first().cloned())
+                .unwrap_or_default()
+        };
+        let hook: String = hook.split(['。', '，', '！', '？']).nth(1).unwrap_or("").to_string();
+        let r = run_py(&proj.join("scripts/hd_build_intro_outro.py"), &[
+            "--title".into(), title.clone(),
+            "--hook".into(), if hook.is_empty() { title.clone() } else { hook },
+            "--out".into(), dir.to_string_lossy().to_string(),
+            "--ratio".into(), ratio.clone(),
+        ]);
+        if r.is_ok() {
+            let rel = format!("assets/generated/agnes/hd-{slug}");
+            if dir.join("intro.png").exists() { intro_rel = format!("{rel}/intro.png"); }
+            if dir.join("outro.png").exists() { outro_rel = format!("{rel}/outro.png"); }
+        }
+    }
+
+    // 2) 构建 storyboard
+    let trans = transition.unwrap_or_else(|| "page-flip".into());
+    let mut args = vec![
+        "--plan".to_string(), plan_path.to_string_lossy().to_string(),
+        "--asset-rel".to_string(), format!("assets/generated/agnes/hd-{slug}"),
+        "--title".to_string(), title.clone(),
+        "--out".to_string(), sb_path.to_string_lossy().to_string(),
+        "--ratio".to_string(), ratio.clone(),
+        "--transition".to_string(), trans,
+    ];
+    if !intro_rel.is_empty() {
+        args.push("--intro".into());
+        args.push(intro_rel);
+    }
+    if !outro_rel.is_empty() {
+        args.push("--outro".into());
+        args.push(outro_rel);
+    }
+    run_py(&proj.join("scripts/hd_build_storyboard.py"), &args)?;
 
     let pid = project_id.clone();
     let app2 = app.clone();
     let slug2 = slug.clone();
     let proj2 = proj.clone();
+    let with_bgm_t = with_bgm;
 
     std::thread::spawn(move || {
         let emit = |level: &str, msg: &str| {
@@ -475,12 +514,24 @@ pub async fn hd_render(
 
         if voice_dir.exists() && voice_dir.read_dir().map(|mut i| i.next().is_some()).unwrap_or(false) {
             emit("info", "正在混入配音…");
-            let r = run_py(&proj2.join("scripts/hd_mix_voice.py"), &[
-                "--storyboard".into(), sb_path.to_string_lossy().to_string(),
-                "--voice-dir".into(), voice_dir.to_string_lossy().to_string(),
-                "--video".into(), silent.to_string_lossy().to_string(),
-                "--out".into(), final_path.to_string_lossy().to_string(),
-            ]);
+            let bgm_path = if with_bgm_t.unwrap_or(true) {
+                workspace().join("outputs/口播/ceo-03-cashflow/assets/audio/bgm-default.mp3")
+            } else {
+                PathBuf::new()
+            };
+            let mut margs = vec![
+                "--storyboard".to_string(), sb_path.to_string_lossy().to_string(),
+                "--voice-dir".to_string(), voice_dir.to_string_lossy().to_string(),
+                "--video".to_string(), silent.to_string_lossy().to_string(),
+                "--out".to_string(), final_path.to_string_lossy().to_string(),
+            ];
+            if bgm_path.exists() {
+                margs.push("--bgm".into());
+                margs.push(bgm_path.to_string_lossy().to_string());
+                margs.push("--bgm-volume".into());
+                margs.push("0.10".into());
+            }
+            let r = run_py(&proj2.join("scripts/hd_mix_voice.py"), &margs);
             if let Err(e) = r {
                 emit("error", &format!("混音失败：{e}"));
                 return;
