@@ -33,10 +33,13 @@ function rateLabel(r?: { minIntervalMs: number; maxRpm: number; jitterMinMs: num
   return "🔧 自定义";
 }
 
-export default function Settings() {
+export default function Settings({ liteMode = false }: { liteMode?: boolean } = {}) {
   const { settings, saveSettings, paths, refreshPaths } = useApp();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("model");
+  useEffect(() => {
+    if (liteMode && tab !== "model" && tab !== "account") setTab("model");
+  }, [liteMode, tab]);
   const [form, setForm] = useState<SettingsType | null>(settings);
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
@@ -113,12 +116,18 @@ export default function Settings() {
 
       <div className="settings-grid">
         <div className="settings-nav">
-          {[
-            { k: "account" as Tab, label: "账号与授权", icon: <UserRound /> },
-            { k: "server" as Tab, label: "服务端", icon: <Server /> },
-            { k: "agent" as Tab, label: "智能体行为", icon: <Shield /> },
-            { k: "data" as Tab, label: "数据与工作区", icon: <Trash2 /> },
-          ].map((it) => (
+          {(liteMode
+            ? [
+                { k: "model" as Tab, label: "模型", icon: <KeyRound /> },
+                { k: "account" as Tab, label: "账号与授权", icon: <UserRound /> },
+              ]
+            : [
+                { k: "account" as Tab, label: "账号与授权", icon: <UserRound /> },
+                { k: "server" as Tab, label: "服务端", icon: <Server /> },
+                { k: "agent" as Tab, label: "智能体行为", icon: <Shield /> },
+                { k: "data" as Tab, label: "数据与工作区", icon: <Trash2 /> },
+              ]
+          ).map((it) => (
             <button key={it.k} className={tab === it.k ? "active" : ""} onClick={() => setTab(it.k)}>
               {it.icon}
               {it.label}

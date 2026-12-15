@@ -362,8 +362,91 @@ export const DEMO_CHAT_MESSAGES = MESSAGES;
 
 let mockSessions: unknown[] = [];
 
+// ---------- 微信客服演示数据（浏览器预览用）----------
+const DEMO_CHATS = {
+  ok: true,
+  chats: [
+    { name: "王总 · 律所", preview: "你们这个一年多少钱？", pinned: true, muted: false, unread: "2" },
+    { name: "李姐 · 餐饮连锁", preview: "太贵了吧，别家便宜一半", pinned: false, muted: false, unread: "1" },
+    { name: "陈工 · 制造", preview: "我先跟合伙人商量下", pinned: false, muted: false, unread: "" },
+    { name: "张总 · 贸易", preview: "你们这个是不是算命的那种", pinned: false, muted: true, unread: "" },
+  ],
+};
+
+const DEMO_CURRENT = {
+  ok: true,
+  chatTitle: "王总 · 律所",
+  messages: [
+    { kind: "in", text: "在吗" },
+    { kind: "in", text: "想问下你们这个具体做什么的，我们律所现在抖音也在做，但没啥效果" },
+    { kind: "out", text: "在的。我们主要帮老板把局面看清楚，再决定往哪使劲——不讲课，就拆你眼前这件事。" },
+    { kind: "in", text: "你们这个一年多少钱？" },
+  ],
+};
+
+const DEMO_SUGGEST = {
+  chatTitle: "王总 · 律所",
+  lastMessage: "你们这个一年多少钱？",
+  context: "客户在问价格，同时透露了「抖音做了没效果」这个真实痛点",
+  candidates: [
+    { tone: "直接", text: "看用量。你先说下现在一个月投多少，我算个准数给你。" },
+    { tone: "共情", text: "价格先放放。你说抖音做了没效果——大部分律所卡的不是内容，是没人接住咨询。这个先解决，再谈钱。" },
+    { tone: "简短", text: "单次 98，年度 998。你更想先解决一件具体的事，还是系统理一遍？" },
+  ],
+};
+
+const DEMO_OBJECTIONS = {
+  ok: true,
+  objections: [
+    { id: "ob-1", question: "太贵了吧，别家便宜一半", answer: "别家便宜，是因为只给你一份报告。我这边是你踩坑前能打电话问的人。", category: "价格", hits: 12 },
+    { id: "ob-2", question: "你们这个是不是算命的那种", answer: "不是。我们不谈吉凶，只拆你眼前这盘棋怎么走。", category: "信任", hits: 8 },
+    { id: "ob-3", question: "我再想想", answer: "行。想的时候先想一个问题：现在最卡的是哪一步？想清楚再来，我一样给你拆。", category: "时机", hits: 5 },
+  ],
+};
+
 export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
   switch (cmd) {
+    // ===== 微信客服 =====
+    case "app_platform":
+      return { os: "macos", arch: "arm64", canReadWeChat: true } as T;
+    case "wx_suggest_text":
+      return {
+        chatTitle: "粘贴的对话",
+        lastMessage: "你们这个一年多少钱？",
+        context: "对方：你们这个一年多少钱？",
+        candidates: [
+          { tone: "简洁", text: "看用量。你先说下现在一个月投多少，我算个准数给你。" },
+          { tone: "详细", text: "分两档：单次 98，年度 998。你先说说现在最卡的是哪件事，我判断哪个更合适，不用急着定。" },
+          { tone: "安抚", text: "价格先不着急。你先说说现在的处境，我看看能不能帮上忙，帮不上也不会硬推你。" },
+        ],
+      } as T;
+    case "wx_status":
+      return { ok: true, trusted: true, wechatRunning: true, chatOpen: true, chatTitle: "王总 · 律所" } as T;
+    case "wx_current":
+      return DEMO_CURRENT as T;
+    case "wx_chats":
+      return DEMO_CHATS as T;
+    case "wx_select":
+      return { ok: true } as T;
+    case "wx_send":
+      return { ok: true } as T;
+    case "wx_suggest":
+      return DEMO_SUGGEST as T;
+    case "wx_auto_status":
+      return { running: false, sentToday: 0, lastError: null } as T;
+    case "wx_auto_config":
+      return { whitelist: [], intervalSecs: 30, dailyLimit: 50, delayMinSecs: 5, delayMaxSecs: 20, dryRun: true } as T;
+    case "wx_auto_start":
+    case "wx_auto_stop":
+    case "wx_auto_config_save":
+      return { ok: true } as T;
+    case "objection_list":
+      return DEMO_OBJECTIONS.objections as T;
+    case "objection_save":
+      return DEMO_OBJECTIONS.objections as T;
+    case "objection_delete":
+      return DEMO_OBJECTIONS.objections as T;
+    // ===== 原有演示数据 =====
     case "auth_login_local":
       return SESSION as T;
     case "save_settings":

@@ -272,12 +272,13 @@ pub fn run() {
                 let _ = store::persist_settings(&s);
                 *settings_state.0.lock().unwrap() = s;
             }
-            // 本地中继 WebSocket 服务
-            relay::spawn_server(handle.clone());
-            // 定时任务调度器
-            schedules::spawn_scheduler(handle.clone());
-            // 工作区预览服务
-            preview::spawn_preview_server(crate::paths::workspace_root(None));
+            // 以下服务只有完整版需要；精简版（微信客服）不启动，省内存
+            #[cfg(not(feature = "lite"))]
+            {
+                relay::spawn_server(handle.clone());
+                schedules::spawn_scheduler(handle.clone());
+                preview::spawn_preview_server(crate::paths::workspace_root(None));
+            }
             let _ = handle.emit("app-ready", json!({ "version": types::APP_VERSION }));
             Ok(())
         })
@@ -290,6 +291,8 @@ pub fn run() {
             wechat::wx_current,
             wechat::wx_chats,
             wechat::wx_suggest,
+            wechat::wx_suggest_text,
+            wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,
             wechat::wx_auto_start,

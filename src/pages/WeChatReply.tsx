@@ -6,6 +6,7 @@ import {
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
 import { useApp } from "../lib/store";
+import WeChatPasteMode from "./WeChatPasteMode";
 
 type Chat = { name: string; preview: string; unread: string; time?: string; pinned?: boolean; muted?: boolean };
 type Msg = { kind: string; text: string };
@@ -30,7 +31,7 @@ const ACTION_LABEL: Record<string, { color: string; label: string }> = {
   error: { color: "var(--danger)", label: "错误" },
 };
 
-export default function WeChatReply() {
+function DirectMode() {
   const toast = useToast();
   const { settings } = useApp();
 
@@ -840,4 +841,40 @@ function avatarColor(s: string) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973;
   return palette[h % palette.length];
+}
+
+/**
+ * 平台分流：
+ * - macOS：直读模式（辅助功能读微信）
+ * - 其他平台：粘贴模式（无系统依赖）
+ * macOS 上也允许手动切到粘贴模式（授权失败时的兜底）。
+ */
+export default function WeChatReply() {
+  const [mode, setMode] = useState<"auto" | "paste">("auto");
+  const [canRead, setCanRead] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    api.appPlatform()
+      .then((p) => setCanRead(p.canReadWeChat))
+      .catch(() => setCanRead(false));
+  }, []);
+
+  if (canRead === null) return null;
+
+  const usePaste = mode === "paste" || !canRead;
+
+  if (usePaste) {
+    return (
+      <WeChatPasteMode
+        reason={
+          canRead
+            ? "已切换到粘贴模式。直读模式需要授权辅助功能，粘贴模式不需要任何权限。"
+            : "当前系统不支持直接读取微信窗口，已自动使用粘贴模式——功能完全一样，只多一步复制粘贴。"
+        }
+        onUseDirect={canRead ? () => setMode("auto") : undefined}
+      />
+    );
+  }
+
+  return <DirectMode />;
 }

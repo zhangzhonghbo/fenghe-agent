@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "风合微信客服",
+  "version": "1.0.1",
+  "identifier": "com.fenghe.wxcs",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeDevCommand": "VITE_EDITION=lite pnpm dev",
+    "beforeBuildCommand": "VITE_EDITION=lite pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "风合微信客服",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 980,
+        "minHeight": 640,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons-lite/32x32.png",
+      "icons-lite/64x64.png",
+      "icons-lite/128x128.png",
+      "icons-lite/128x128@2x.png",
+      "icons-lite/icon.png"
+    ],
+    "category": "Productivity",
+    "shortDescription": "风合微信客服",
+    "longDescription": "风合微信客服 - 读取微信对话、AI 起草回复、一键发送。支持知识库、岗位话术与异议库。",
+    "copyright": "Copyright © 2025 Fenghe",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "resources": {
+      "../extension": "extension"
+    },
+    "windows": {
+      "nsis": {
+        "languages": [
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {}
+}

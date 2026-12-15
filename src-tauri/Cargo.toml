@@ -13,6 +13,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = []
+# 精简版：只保留微信客服所需的能力（不启动中继/定时/预览服务）
+lite = []
+# 完整版（默认构建不带这个 feature，保持向后兼容）
+
 [dependencies]
 sha2 = "0.10"
 base64 = "0.22"

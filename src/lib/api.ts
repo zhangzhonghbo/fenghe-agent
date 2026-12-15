@@ -217,6 +217,19 @@ export const api = {
   replyAssistClear: () => call<void>("reply_assist_clear"),
 
   // 微信桥接（半自动，只操作当前打开的聊天）
+  appPlatform: () =>
+    call<{ os: string; arch: string; canReadWeChat: boolean }>("app_platform"),
+  wxSuggestText: (text: string, extraContext?: string, agentId?: string) =>
+    call<{
+      chatTitle: string;
+      lastMessage: string;
+      context: string;
+      candidates: { tone: string; text: string }[];
+    }>("wx_suggest_text", {
+      text,
+      extraContext: extraContext ?? null,
+      agentId: agentId ?? null,
+    }),
   wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
   wxCurrent: () =>
     call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_current"),

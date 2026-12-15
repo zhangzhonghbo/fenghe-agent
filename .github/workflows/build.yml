@@ -62,3 +62,51 @@ jobs:
         with:
           name: fenghe-macos-dmg
           path: src-tauri/target/release/bundle/dmg/*.dmg
+
+  # ===== 风合微信客服（精简版）=====
+  build-wxcs-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-pc-windows-msvc }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Install frontend deps
+        run: pnpm install
+      - name: Build 风合微信客服 (Windows)
+        run: pnpm tauri build --config src-tauri/tauri.lite.conf.json --features lite --bundles nsis
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+          VITE_EDITION: lite
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: wxcs-windows-installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
+
+  build-wxcs-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-darwin }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Install frontend deps
+        run: pnpm install
+      - name: Build 风合微信客服 (macOS)
+        run: pnpm tauri build --config src-tauri/tauri.lite.conf.json --features lite --bundles app,dmg
+        env:
+          VITE_EDITION: lite
+      - name: Upload dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: wxcs-macos-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg

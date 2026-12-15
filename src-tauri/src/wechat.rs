@@ -47,6 +47,14 @@ fn bridge_dirs() -> (PathBuf, PathBuf) {
 
 /// 确保常驻服务在跑（首次启动约 1 秒，之后毫秒级）
 fn ensure_daemon() -> AppResult<()> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return Err(AppError::Message(
+            "当前系统不支持直接读取微信。请用「粘贴对话」模式：复制微信对话后粘贴进来。".into(),
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
     use std::io::Write;
 
     let (in_dir, out_dir) = bridge_dirs();
@@ -101,8 +109,8 @@ fn ensure_daemon() -> AppResult<()> {
     Err(AppError::Message(
         "微信桥接启动超时。请确认已给 WxBridge 授予「辅助功能」权限。".into(),
     ))
+    }
 }
-
 /// 发一条命令并等待结果（毫秒级）
 fn send_cmd_raw(cmd: &str, extra: serde_json::Value, timeout_ms: u64) -> AppResult<Value> {
     use std::io::Write;
@@ -618,20 +626,24 @@ fn last_incoming(current: &Value) -> String {
 }
 
 /// 基于当前聊天内容 + 知识库生成候选（供 wx_suggest 与自动回复共用）
-pub async fn suggest_from_current(
+/// 起草回复的核心逻辑：不依赖微信桥接，macOS / Windows 通用。
+/// chat_title / context / last_text 由调用方提供（桥接读取，或用户粘贴）。
+pub async fn suggest_core(
     app: &tauri::AppHandle,
-    current: &Value,
+    chat_title: &str,
+    context: &str,
+    last_text: &str,
     extra_context: Option<String>,
     agent_id: Option<String>,
 ) -> AppResult<(String, String, String, Vec<crate::replyassist::ReplyCandidate>)> {
     use tauri::Manager;
 
-    let chat_title = current.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
-    let context = build_chat_context(current, 30);
+    let chat_title = chat_title.to_string();
+    let context = context.to_string();
+    let last_text = last_text.to_string();
     if context.trim().is_empty() {
-        return Err(AppError::Message("当前聊天还没有消息内容".into()));
+        return Err(AppError::Message("没有对话内容".into()));
     }
-    let last_text = last_incoming(current);
 
     let kb_state = app.state::<crate::kb::KbStore>();
     let items: Vec<crate::kb::KbItem> = kb_state.0.lock().unwrap().clone();
@@ -696,6 +708,84 @@ pub async fn suggest_from_current(
         return Err(AppError::Message("模型没有返回可用内容".into()));
     }
     Ok((chat_title, last_text, context, cands))
+}
+
+/// macOS：读当前打开的微信对话后起草
+pub async fn suggest_from_current(
+    app: &tauri::AppHandle,
+    current: &Value,
+    extra_context: Option<String>,
+    agent_id: Option<String>,
+) -> AppResult<(String, String, String, Vec<crate::replyassist::ReplyCandidate>)> {
+    let chat_title = current.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let context = build_chat_context(current, 30);
+    if context.trim().is_empty() {
+        return Err(AppError::Message("当前聊天还没有消息内容".into()));
+    }
+    let last_text = last_incoming(current);
+    suggest_core(app, &chat_title, &context, &last_text, extra_context, agent_id).await
+}
+
+/// 全平台：把用户粘贴的对话文本拆成消息后起草（Windows 主用路径）
+#[tauri::command]
+pub async fn wx_suggest_text(
+    app: tauri::AppHandle,
+    text: String,
+    extra_context: Option<String>,
+    agent_id: Option<String>,
+) -> AppResult<Value> {
+    let raw = text.trim();
+    if raw.is_empty() {
+        return Err(AppError::Message("先把微信里的对话复制粘贴进来".into()));
+    }
+
+    // 逐行解析：支持「我：」「对方：」前缀
+    let mut lines: Vec<String> = Vec::new();
+    let mut last_in = String::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() { continue; }
+        let (is_me, body) = if let Some(rest) = t.strip_prefix("我：").or_else(|| t.strip_prefix("我:")) {
+            (true, rest.trim())
+        } else if let Some(rest) = t.strip_prefix("对方：").or_else(|| t.strip_prefix("对方:")) {
+            (false, rest.trim())
+        } else if let Some(rest) = t.strip_prefix("客户：").or_else(|| t.strip_prefix("客户:")) {
+            (false, rest.trim())
+        } else {
+            (false, t)
+        };
+        if body.is_empty() { continue; }
+        let prefix = if is_me { "我" } else { "对方" };
+        lines.push(format!("{prefix}：{body}"));
+        if !is_me { last_in = body.to_string(); }
+    }
+    if lines.is_empty() {
+        return Err(AppError::Message("没解析出对话内容".into()));
+    }
+    if last_in.is_empty() {
+        last_in = lines.last().cloned().unwrap_or_default();
+    }
+    let context = lines.join("\n");
+
+    let (title, last_message, ctx, cands) =
+        suggest_core(&app, "粘贴的对话", &context, &last_in, extra_context, agent_id).await?;
+
+    Ok(serde_json::json!({
+        "chatTitle": title,
+        "lastMessage": last_message,
+        "context": ctx,
+        "candidates": cands,
+    }))
+}
+
+/// 当前平台（前端据此切换：macOS 直读 / 其他平台粘贴）
+#[tauri::command]
+pub fn app_platform() -> Value {
+    serde_json::json!({
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "canReadWeChat": cfg!(target_os = "macos"),
+    })
 }
 
 /// 自动回复用：生成
