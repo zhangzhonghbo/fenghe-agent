@@ -4,6 +4,7 @@ import {
   Target, TrendingUp, Users, Wand2, ClipboardCheck,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { onEvent } from "../lib/events";
 import { useToast } from "../components/UI";
 
 /**
@@ -14,6 +15,7 @@ import { useToast } from "../components/UI";
 
 type Item = {
   stuckReason?: string;
+  needsFollowUp?: boolean;
   kind: "follow" | "convert" | "acquire";
   friendId: string;
   name: string;
@@ -44,6 +46,7 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   const [convert, setConvert] = useState<Item[]>([]);
   const [expandFollow, setExpandFollow] = useState(40);
   const [expandConvert, setExpandConvert] = useState(40);
+  const [onlyDue, setOnlyDue] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, { tone: string; text: string }[]>>({});
   const [busy, setBusy] = useState("");
@@ -68,6 +71,17 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   }, [toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  // 每天一次「该推进了」提醒
+  useEffect(() => {
+    let un: (() => void) | null = null;
+    (async () => {
+      un = await onEvent<{ count: number }>("convert-due", (p) => {
+        if (p?.count) toast("ok", `有 ${p.count} 位标了卡点的客户该推一下了`);
+      });
+    })();
+    return () => un?.();
+  }, [toast]);
 
   const all = [...follow, ...convert];
   const selectedList = all.filter((it) => selected[it.friendId]);
@@ -309,6 +323,25 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                 <button onClick={() => setSelected({})}
                   style={{ fontSize: 11, color: "var(--faint)" }}>取消</button>
               </div>
+              {convert.filter((c) => c.needsFollowUp).length > 0 && (
+                <div className="mb-3 flex items-center gap-2 rounded-lg px-3 py-2"
+                  style={{ background: "rgba(229,72,77,.06)", border: "1px solid rgba(229,72,77,.22)" }}>
+                  <span style={{ fontSize: 12, color: "var(--danger)", fontWeight: 600 }}>
+                    ⏰ 有 {convert.filter((c) => c.needsFollowUp).length} 位标了卡点的客户该推一下了
+                  </span>
+                  <button onClick={() => setOnlyDue(onlyDue ? false : true)}
+                    className="ml-auto rounded"
+                    style={{
+                      padding: "2px 10px", fontSize: 10.5, fontWeight: 700,
+                      background: onlyDue ? "var(--danger)" : "transparent",
+                      color: onlyDue ? "#fff" : "var(--danger)",
+                      border: "1px solid var(--danger)",
+                    }}>
+                    {onlyDue ? "显示全部" : "只看这些"}
+                  </button>
+                </div>
+              )}
+
               <Section title="跟进 · 保持联系" items={follow} color="var(--accent)" expand={expandFollow} setExpand={setExpandFollow} />
               {/* 转化：按卡点分组 */}
               {convert.length > 0 && (
@@ -325,7 +358,7 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                   </div>
 
                   {STUCK_OPTIONS.map((opt) => {
-                    const items = convert.filter((c) => (c.stuckReason || "") === opt.key);
+                    const items = convert.filter((c) => (c.stuckReason || "") === opt.key && (!onlyDue || c.needsFollowUp));
                     if (items.length === 0) return null;
                     const show = items.slice(0, expandConvert >= 9999 ? items.length : 20);
                     return (
@@ -356,6 +389,11 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                                       <span style={{ fontSize: 10, color: "var(--faint)" }}>
                                         {it.daysSince >= 0 ? `${it.daysSince} 天没联系` : "还没联系过"}
                                       </span>
+                                      {it.needsFollowUp && (
+                                        <span className="rounded" style={{ padding: "0 5px", fontSize: 9, fontWeight: 700, background: "rgba(229,72,77,.12)", color: "var(--danger)" }}>
+                                          该推了
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="mt-1 flex items-center gap-1.5">
                                       <select value={it.stuckReason || ""}

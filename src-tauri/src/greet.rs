@@ -40,6 +40,7 @@ pub struct Friend {
 }
 
 fn default_true() -> bool { true }
+fn default_convert_days() -> i64 { 3 }
 fn default_group() -> String { "friend".into() }
 
 /// 每个标签的问候策略
@@ -101,7 +102,14 @@ pub struct GreetConfig {
     /// 朋友圈提醒时间 HH:MM
     #[serde(default = "default_moments_time")]
     pub moments_time: String,
+    /// 转化跟进提醒开关
+    #[serde(default = "default_true")]
+    pub convert_remind_enabled: bool,
+    /// 标了卡点后，隔几天没联系就提醒
+    #[serde(default = "default_convert_days")]
+    pub convert_remind_days: i64,
 }
+
 
 fn default_moments_time() -> String { "09:30".into() }
 
@@ -121,6 +129,8 @@ impl Default for GreetConfig {
             policies: default_policies(),
             moments_enabled: false,
             moments_time: default_moments_time(),
+            convert_remind_enabled: true,
+            convert_remind_days: default_convert_days(),
         }
     }
 }
@@ -152,6 +162,9 @@ pub struct GreetData {
     /// 上次自动发布日期
     #[serde(default)]
     pub last_moments_auto_day: String,
+    /// 上次转化跟进提醒日期
+    #[serde(default)]
+    pub last_convert_remind_day: String,
 }
 
 pub struct GreetStore(pub Mutex<GreetData>);
@@ -986,6 +999,35 @@ pub fn spawn_reminder(app: tauri::AppHandle) {
                     }
                 }
 
+                // 每天提醒一次「该推进的客户」
+                {
+                    let st4 = app.state::<GreetStore>();
+                    let due = {
+                        let d = st4.0.lock().unwrap();
+                        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                        if !d.config.convert_remind_enabled || d.last_convert_remind_day == today {
+                            0
+                        } else {
+                            let rd = if d.config.convert_remind_days > 0 { d.config.convert_remind_days } else { 3 };
+                            // 用 extras 判断哪些标了卡点
+                            let es = app.state::<crate::contacts_extra::ExtraStore>();
+                            let ex = es.0.lock().unwrap().clone();
+                            d.friends.iter().filter(|f| {
+                                f.stage == "intent"
+                                    && ex.get(&f.id).map(|e| !e.stuck_reason.is_empty()).unwrap_or(false)
+                                    && { let ds = days_since(&f.last_greet_at); ds < 0 || ds >= rd }
+                            }).count()
+                        }
+                    };
+                    if due > 0 {
+                        let mut d = st4.0.lock().unwrap();
+                        d.last_convert_remind_day = chrono::Local::now().format("%Y-%m-%d").to_string();
+                        let _ = save(&d);
+                        drop(d);
+                        let _ = tauri::Emitter::emit(&app, "convert-due", serde_json::json!({ "count": due }));
+                    }
+                }
+
                 // 每天定时自动发朋友圈
                 if crate::group::moments_auto_check(&app) {
                     let _ = tauri::Emitter::emit(&app, "moments-auto-due", serde_json::json!({ "at": now() }));
@@ -1231,6 +1273,11 @@ pub fn daily_plan(
         } else { f.honorific.clone() };
         let ds = { let x = days_since(&f.last_greet_at); if x > 9000 { -1i64 } else { x } };
         let stuck = extras.get(&f.id).map(|e| e.stuck_reason.clone()).unwrap_or_default();
+        // 标了卡点 + 超过提醒天数没联系 → 该推了
+        let remind_days = if cfg.convert_remind_days > 0 { cfg.convert_remind_days } else { 3 };
+        let needs_followup = cfg.convert_remind_enabled
+            && !stuck.is_empty()
+            && (ds < 0 || ds >= remind_days);
         convert.push(serde_json::json!({
             "kind": "convert",
             "friendId": f.id,
@@ -1240,6 +1287,7 @@ pub fn daily_plan(
             "reason": if f.note.is_empty() { "已表达意向".to_string() } else { f.note.clone() },
             "daysSince": ds,
             "stuckReason": stuck,
+            "needsFollowUp": needs_followup,
         }));
     }
 
