@@ -496,7 +496,7 @@ fn build_chat_context(current: &Value, max_msgs: usize) -> String {
             let text = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
             match kind {
                 "time" => lines.push(format!("—— {text} ——")),
-                "media" => lines.push(format!("[对方发来{text}]")),
+                "media" => lines.push(format!("[{text}]")),
                 _ => lines.push(text.to_string()),
             }
         }
@@ -950,6 +950,11 @@ pub async fn suggest_core(
     let system = format!(
         "你是老板的私人回复助手。下面是老板和一个聊天对象的微信对话记录，你要帮老板起草**下一条**要发出去的消息。\n\
          {persona}{kb_part}\n{obj_part}\n\
+         【重要：对话没有标注谁说的】\n\
+         微信不提供消息方向，所以下面只是按时间排列的文字。\n\
+         请根据内容自行判断：通常**最后一条是客户说的**，老板是要回复的一方；\n\
+         如果某句话明显是老板的口吻（介绍服务、报价、安抚），就不要把它当成客户说的。\n\
+         拿不准时按「最后一条是客户发来的问题」来处理。\n\n\
          【硬性规则，违反即失败】\n\
          1. 只能用资料里明确写到的信息。资料没写的一律回答「我确认下，稍后回复你」，绝不编造价格、时间、效果、案例。\n\
          2. 不承诺效果、不保证结果、不透露底价、不贬低同行、不提法律赔偿。\n\
