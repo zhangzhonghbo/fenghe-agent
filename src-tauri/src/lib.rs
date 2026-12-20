@@ -335,6 +335,7 @@ pub fn run() {
             group::moments_prepare,
             group::moments_publish,
             group::moments_auto_config,
+            group::group_members,
             group::image_save,
             group::reveal_file,
             wechat::app_platform,

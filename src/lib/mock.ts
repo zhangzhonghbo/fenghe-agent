@@ -449,6 +449,9 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return undefined as T;
     case "image_generate":
       return { ok: true, url: "", dataUrl: "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#f0ede6"/><text x="200" y="150" text-anchor="middle" fill="#b07d4f" font-size="16">示例配图</text></svg>') } as T;
+    case "group_members":
+      return { ok: true, chatTitle: "北京律所交流群", totalMembers: 128, partial: true,
+        members: ["东哥","紫气东来.","王禧睿-健康管理","郝小慧","鸿雁","点石成金"] } as T;
     case "group_analyze":
       return { ok: true, chatTitle: "北京律所交流群 (128)", messageCount: 42, suggestedPost: "刚看到有人问抖音没效果。多数律所卡的不是内容，是没人接住咨询。先把私信回复时效拉起来，比多发十条管用。", opportunities: [
         { quote: "我们做了半年抖音，一个咨询都没来", why: "明确痛点+有预算", reply: "半年没咨询不正常。你们私信一般多久回？", strength: 5 },

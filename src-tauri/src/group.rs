@@ -849,3 +849,90 @@ pub fn moments_auto_check(app: &tauri::AppHandle) -> bool {
     }
     should
 }
+
+/// 读取当前群的成员（需在微信里打开该群）
+/// 说明：微信 4.x 群信息面板固定显示前 15 位成员 + 总人数，
+/// 完整成员列表没有 AX 入口，所以只能拿到部分。
+#[tauri::command]
+pub async fn group_members(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, crate::wechat::WxLock>,
+) -> AppResult<Value> {
+    let a = lock.0.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<serde_json::Value> {
+        let bridge = |cmd: &str, extra: serde_json::Value| -> AppResult<Value> {
+            crate::wechat::run_bridge2(&a, cmd, extra, 90)
+        };
+        let wait = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+
+        // 当前会话名（判断是不是群）
+        let cur = bridge("current", serde_json::json!({}))?;
+        let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+
+        // 打开「聊天信息」
+        bridge("axclick", serde_json::json!({ "title": "聊天信息" }))?;
+        wait(3800);
+
+        // 找群名(人数) 与 成员列表
+        let probe = bridge("axprobe", serde_json::json!({ "kw": "" }))?;
+        let hits = probe.get("hits").and_then(|h| h.as_array()).cloned().unwrap_or_default();
+
+        let mut total = 0usize;
+        let mut group_title = title.clone();
+        for h in &hits {
+            let t = h.get("value").and_then(|v| v.as_str())
+                .or_else(|| h.get("title").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            // 形如「某某群(80)」
+            if let Some(open) = t.rfind('(') {
+                if t.ends_with(')') {
+                    let num = &t[open + 1..t.len() - 1];
+                    if let Ok(n) = num.parse::<usize>() {
+                        if n > 0 && t[..open].trim().chars().count() >= 2 {
+                            total = n;
+                            group_title = t[..open].trim().to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 读成员列表（面板渲染有延迟，重试 3 次）
+        let mut members: Vec<String> = Vec::new();
+        for attempt in 0..3 {
+            let ml = bridge("listchildren", serde_json::json!({ "title": "聊天成员" }))?;
+            if let Some(children) = ml.get("children").and_then(|c| c.as_array()) {
+                for c in children {
+                    let t = c.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if t.is_empty() || t == "添加" || t.starts_with("更多") { continue; }
+                    if !members.contains(&t) { members.push(t); }
+                }
+            }
+            if !members.is_empty() { break; }
+            if attempt < 2 { wait(1500); }
+        }
+
+        // 关闭面板
+        bridge("key", serde_json::json!({ "key": "escape" }))?;
+        wait(500);
+
+        if members.is_empty() && total == 0 {
+            return Err(AppError::Message(
+                "没读到群成员。请确认：① 微信里打开的是一个群（不是私聊）② 微信在前台".into()
+            ));
+        }
+
+        Ok(serde_json::json!({
+            "ok": true,
+            "chatTitle": group_title,
+            "totalMembers": total,
+            "members": members,
+            "partial": total > members.len(),
+        }))
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))??;
+
+    Ok(result)
+}

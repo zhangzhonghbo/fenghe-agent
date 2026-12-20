@@ -27,6 +27,7 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
   const [busy, setBusy] = useState("");
   const [msgCount, setMsgCount] = useState(0);
   const [posted, setPosted] = useState(false);
+  const [members, setMembers] = useState<{ chatTitle: string; total: number; list: string[]; partial: boolean } | null>(null);
 
   // 朋友圈
   const [moments, setMoments] = useState<Moment[]>([]);
@@ -56,6 +57,17 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
     } finally {
       setBusy("");
     }
+  }
+
+  async function readMembers() {
+    setBusy("members");
+    try {
+      const r = await api.groupMembers();
+      setMembers({ chatTitle: r.chatTitle, total: r.totalMembers, list: r.members, partial: r.partial });
+      toast("ok", `读到 ${r.members.length} 位（群共 ${r.totalMembers} 人）`);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
   }
 
   async function sendToGroup() {
@@ -225,6 +237,40 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
           {/* ===== 群分析 ===== */}
           {tab === "group" && (
             <>
+              <div className="mb-3 flex items-center gap-2">
+                <button onClick={readMembers} disabled={!!busy}
+                  className="flex items-center gap-1.5 rounded-lg"
+                  style={{ padding: "5px 12px", fontSize: 11.5, fontWeight: 600, border: "1px solid var(--violet)55", color: "var(--violet)", background: "var(--violet)10" }}>
+                  {busy === "members" ? <Loader2 size={11} className="animate-spin" /> : <Users size={11} />}
+                  {busy === "members" ? "读取中…" : "读取本群成员"}
+                </button>
+                <span style={{ fontSize: 10.5, color: "var(--faint)" }}>需先在微信里打开一个群</span>
+              </div>
+
+              {members && (
+                <div className="mb-4 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--violet)33" }}>
+                  <div className="flex items-center gap-2 mb-2">
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>{members.chatTitle}</span>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>共 {members.total} 人</span>
+                    <button onClick={() => setMembers(null)} className="ml-auto" style={{ fontSize: 11, color: "var(--faint)" }}>关闭</button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {members.list.map((m, i) => (
+                      <span key={i} className="rounded-full"
+                        style={{ padding: "2px 9px", fontSize: 11, background: "var(--surface-2)", color: "var(--text-dim)", border: "1px solid var(--line)" }}>
+                        {m}
+                      </span>
+                    ))}
+                  </div>
+                  {members.partial && (
+                    <p style={{ fontSize: 10.5, color: "var(--warn)", marginTop: 8, lineHeight: 1.7 }}>
+                      ⚠ 微信只暴露群信息面板里的前 {members.list.length} 位成员（共 {members.total} 人）。
+                      完整名单微信没提供接口，这里拿不到。
+                    </p>
+                  )}
+                </div>
+              )}
+
               {!chatTitle && !busy && (
                 <div className="rounded-xl py-16 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
                   <MessageSquare size={26} style={{ color: "var(--faint)", margin: "0 auto 8px" }} />

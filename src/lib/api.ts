@@ -270,6 +270,8 @@ export const api = {
     call<{ ok: boolean; contacts: { name: string }[] }>("wx_contacts_scroll", { notches: notches ?? 6 }),
   wxContactsExtractAll: () =>
     call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
+  groupMembers: () =>
+    call<{ ok: boolean; chatTitle: string; totalMembers: number; members: string[]; partial: boolean }>("group_members"),
   groupAnalyze: () =>
     call<{
       ok: boolean; chatTitle: string; messageCount: number;
