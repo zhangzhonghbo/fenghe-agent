@@ -257,6 +257,7 @@ function HunterBoard() {
   const [busy, setBusy] = useState("");
   const [q, setQ] = useState("");
   const [confirmSend, setConfirmSend] = useState("");
+  const [showCount, setShowCount] = useState(80);
 
   const load = useCallback(async () => {
     try {
@@ -268,7 +269,6 @@ function HunterBoard() {
           const t = f.tags?.[0] ?? "未分类";
           return t === "未分类" || t === "其他";
         })
-        .slice(0, 60)
         .map((f) => ({
           id: f.id, name: f.name, honorific: f.honorific,
           note: f.note, tag: f.tags?.[0] ?? "未分类",
@@ -311,7 +311,8 @@ function HunterBoard() {
     } finally { setBusy(""); }
   }
 
-  const shown = cands.filter((c) => !q.trim() || c.name.includes(q) || c.note.includes(q));
+  const filtered = cands.filter((c) => !q.trim() || c.name.includes(q) || c.note.includes(q));
+  const shown = filtered.slice(0, showCount);
 
   return (
     <div className="h-full overflow-y-auto px-5 py-4" style={{ background: "var(--bg)" }}>
@@ -382,7 +383,18 @@ function HunterBoard() {
               )}
             </div>
           ))}
-        </div>
+                </div>
+
+        {filtered.length > shown.length && (
+          <button onClick={() => setShowCount((n) => n + 100)}
+            className="mt-3 w-full rounded-lg py-2.5"
+            style={{ fontSize: 12, border: "1px solid var(--line)", color: "var(--text-dim)", background: "var(--surface)" }}>
+            加载更多（还有 {filtered.length - shown.length} 人）
+          </button>
+        )}
+        <p className="mt-2 text-center" style={{ fontSize: 10.5, color: "var(--faint)" }}>
+          共 {filtered.length} 位候选（未分类 + 其他）{q.trim() ? "· 已筛选" : ""}
+        </p>
       </div>
     </div>
   );
