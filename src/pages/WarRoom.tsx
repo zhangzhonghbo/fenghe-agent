@@ -350,8 +350,22 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                     <span style={{ width: 3, height: 13, background: "var(--warn)", borderRadius: 2 }} />
                     <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>转化 · 推进成交</span>
                     <span style={{ fontSize: 11, color: "var(--faint)" }}>共 {convert.length} 项，按卡点分组</span>
+                    <button onClick={async () => {
+                      setBusy("infer");
+                      try {
+                        const r = await api.convertInferStuck(10);
+                        if (r.message) toast("error", r.message);
+                        else toast("ok", `识别了 ${r.checked} 位，标好 ${r.updated} 位${r.skipped ? `（${r.skipped} 位聊天打不开）` : ""}`);
+                        load();
+                      } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                      finally { setBusy(""); }
+                    }} disabled={!!busy}
+                      className="rounded"
+                      style={{ padding: "2px 9px", fontSize: 10.5, fontWeight: 600, color: "var(--violet)", border: "1px solid var(--violet)55", background: "var(--violet)10", opacity: busy ? 0.6 : 1 }}>
+                      {busy === "infer" ? "识别中…" : "自动识别卡点"}
+                    </button>
                     <button onClick={() => setExpandConvert(9999)}
-                      className="ml-auto rounded"
+                      className="rounded"
                       style={{ padding: "2px 9px", fontSize: 10.5, color: "var(--accent)", border: "1px solid var(--accent-line)", background: "var(--accent-soft)" }}>
                       全部展开
                     </button>

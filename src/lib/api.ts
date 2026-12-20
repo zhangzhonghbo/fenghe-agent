@@ -272,6 +272,9 @@ export const api = {
     call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
   wxSendTo: (name: string, text: string) =>
     call<{ ok: boolean; chatTitle: string }>("wx_send_to", { name, text }),
+  convertInferStuck: (limit?: number) =>
+    call<{ ok: boolean; checked: number; updated: number; skipped: number; message?: string }>(
+      "convert_infer_stuck", { limit: limit ?? 10 }),
   contactExtraAll: () =>
     call<{ ok: boolean; map: Record<string, { phone: string; wechatId: string }> }>("contact_extra_all"),
   contactExtraSet: (friendId: string, phone?: string, wechatId?: string, stuckReason?: string) =>

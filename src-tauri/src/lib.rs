@@ -434,6 +434,7 @@ pub fn run() {
             contacts_extra::contact_extra_set,
             contacts_extra::contacts_export_csv,
             contacts_extra::contact_read_from_wechat,
+            contacts_extra::convert_infer_stuck,
             kb::kb_seed_templates,
             kb::kb_fill_preset,
             kb::kb_profile_status,
