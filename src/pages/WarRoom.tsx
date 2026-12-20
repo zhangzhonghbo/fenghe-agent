@@ -28,7 +28,7 @@ const KIND_META: Record<string, { label: string; color: string; icon: React.Reac
   acquire: { label: "获客", color: "var(--violet)", icon: <TrendingUp size={12} /> },
 };
 
-export default function WarRoom() {
+export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) {
   const toast = useToast();
   const [follow, setFollow] = useState<Item[]>([]);
   const [convert, setConvert] = useState<Item[]>([]);
@@ -43,11 +43,12 @@ export default function WarRoom() {
       const r = await api.dailyPlan();
       const f: Item[] = (r.follow ?? []) as Item[];
       const c: Item[] = (r.convert ?? []) as Item[];
-      setFollow(f);
-      setConvert(c);
+      setFollow(only === "convert" ? [] : f);
+      setConvert(only === "follow" ? [] : c);
       // 默认全选
       const sel: Record<string, boolean> = {};
-      [...f, ...c].forEach((it) => { sel[it.friendId] = true; });
+      const vis = only === "convert" ? c : only === "follow" ? f : [...f, ...c];
+      vis.forEach((it) => { sel[it.friendId] = true; });
       setSelected(sel);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));

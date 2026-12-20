@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Bot, Check, ChevronDown, Loader2, Save, Sparkles, Users, Wand2, Briefcase,
+  Bot, Check, ChevronDown, ChevronRight, Loader2, Save, Sparkles, Users, Wand2, Briefcase,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
@@ -15,6 +15,15 @@ type Agent = {
   description: string; systemExtra: string;
   hidden?: boolean;
 };
+
+const WORKSPACES: { key: string; emoji: string; name: string; desc: string; color: string }[] = [
+  { key: "hunter", emoji: "🏹", name: "获客猎人", desc: "找值得认识的人 + 开场白", color: "var(--violet)" },
+  { key: "chat", emoji: "💬", name: "闲聊跟进", desc: "每日问候 + 自然搭话", color: "var(--accent)" },
+  { key: "host", emoji: "🎪", name: "群主助理", desc: "群里找机会 + 拟发言", color: "var(--warn)" },
+  { key: "moments", emoji: "🌱", name: "朋友圈策划", desc: "每天一条正能量 + 配图", color: "var(--ok)" },
+  { key: "stage", emoji: "📊", name: "客户阶段诊断", desc: "看销售漏斗 + 批量诊断", color: "var(--accent-2)" },
+  { key: "convert", emoji: "🤝", name: "转化推进", desc: "推进意向客户成交", color: "var(--danger)" },
+];
 
 const GROUPS: { key: string; label: string; prefix: string; desc: string; color: string; icon: React.ReactNode }[] = [
   {
@@ -34,9 +43,10 @@ const GROUPS: { key: string; label: string; prefix: string; desc: string; color:
   },
 ];
 
-export default function AgentList() {
+export default function AgentList({ onOpen }: { onOpen?: (id: string) => void } = {}) {
   const toast = useToast();
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [openId, setOpenId] = useState("");
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -45,6 +55,26 @@ export default function AgentList() {
     try {
       const list = await api.agentCardList();
       setAgents((list ?? []) as Agent[]);
+      // 各作战台今日待办数
+      const c: Record<string, number> = {};
+      try {
+        const p = await api.greetPending();
+        c.chat = (p.pending ?? []).length;
+      } catch { /* ignore */ }
+      try {
+        const pl = await api.dailyPlan();
+        c.convert = ((pl.convert ?? []) as unknown[]).length;
+      } catch { /* ignore */ }
+      try {
+        const f = await api.friendList();
+        const fs = (f.friends ?? []) as { stage?: string; tags?: string[] }[];
+        c.stage = fs.filter((x) => !x.stage).length;
+        c.hunter = fs.filter((x) => {
+          const t = x.tags?.[0] ?? "未分类";
+          return t === "未分类" || t === "其他";
+        }).length;
+      } catch { /* ignore */ }
+      setCounts(c);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     }
@@ -80,6 +110,38 @@ export default function AgentList() {
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto" style={{ maxWidth: 820 }}>
+          {/* 六个岗位作战台入口 */}
+          <section className="mb-5">
+            <div className="mb-2 flex items-center gap-2">
+              <span style={{ width: 3, height: 14, background: "var(--violet)", borderRadius: 2 }} />
+              <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>岗位作战台</span>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>点进去就是它今天该干的活</span>
+            </div>
+            <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))" }}>
+              {WORKSPACES.map((w) => {
+                const n = counts[w.key] ?? 0;
+                return (
+                  <button key={w.key} onClick={() => onOpen?.(w.key)}
+                    className="rounded-xl p-3 text-left transition"
+                    style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span style={{ fontSize: 16 }}>{w.emoji}</span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>{w.name}</span>
+                      {n > 0 && (
+                        <span className="ml-auto rounded-full"
+                          style={{ padding: "0 7px", fontSize: 10, fontWeight: 700, background: `${w.color}18`, color: w.color }}>
+                          {n}
+                        </span>
+                      )}
+                      <ChevronRight size={13} style={{ color: "var(--faint)", marginLeft: n > 0 ? 0 : "auto" }} />
+                    </div>
+                    <p style={{ fontSize: 10.5, color: "var(--faint)", lineHeight: 1.6 }}>{w.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           {GROUPS.map((g) => {
             const list = agents.filter((a) => a.id.startsWith(g.prefix));
             if (list.length === 0) return null;

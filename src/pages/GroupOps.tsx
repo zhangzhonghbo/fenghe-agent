@@ -15,9 +15,9 @@ import { useToast } from "../components/UI";
 type Opp = { quote: string; why: string; reply: string; strength: number };
 type Moment = { date: string; type: string; title: string; text: string; image?: string };
 
-export default function GroupOps() {
+export default function GroupOps({ initialTab = "group" }: { initialTab?: "group" | "moments" } = {}) {
   const toast = useToast();
-  const [tab, setTab] = useState<"group" | "moments">("group");
+  const [tab, setTab] = useState<"group" | "moments">(initialTab);
 
   // 群分析
   const [chatTitle, setChatTitle] = useState("");
