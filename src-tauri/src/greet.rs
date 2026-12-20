@@ -143,6 +143,15 @@ pub struct GreetData {
     /// 朋友圈今天是否已提醒
     #[serde(default)]
     pub last_moments_day: String,
+    /// 朋友圈是否每天自动发布
+    #[serde(default)]
+    pub moments_auto: bool,
+    /// 朋友圈自动发布时间 HH:MM
+    #[serde(default = "default_moments_time")]
+    pub moments_auto_time: String,
+    /// 上次自动发布日期
+    #[serde(default)]
+    pub last_moments_auto_day: String,
 }
 
 pub struct GreetStore(pub Mutex<GreetData>);
@@ -167,6 +176,11 @@ fn load() -> GreetData {
             d
         })
         .unwrap_or_else(|| GreetData { config: GreetConfig::default(), ..Default::default() })
+}
+
+/// 供其他模块持久化用
+pub fn save_public(d: &GreetData) -> AppResult<()> {
+    save(d)
 }
 
 fn save(d: &GreetData) -> AppResult<()> {
@@ -906,6 +920,11 @@ pub fn spawn_reminder(app: tauri::AppHandle) {
                         drop(d);
                         let _ = tauri::Emitter::emit(&app, "moments-due", serde_json::json!({ "at": now() }));
                     }
+                }
+
+                // 每天定时自动发朋友圈
+                if crate::group::moments_auto_check(&app) {
+                    let _ = tauri::Emitter::emit(&app, "moments-auto-due", serde_json::json!({ "at": now() }));
                 }
 
                 if should {

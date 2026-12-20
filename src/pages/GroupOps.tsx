@@ -35,6 +35,9 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
   const [imgs, setImgs] = useState<Record<number, string>>({});
   const [imgUrls, setImgUrls] = useState<Record<number, string>>({});
   const [imgBusy, setImgBusy] = useState<number>(-1);
+  const [pubBusy, setPubBusy] = useState<number>(-1);
+  const [autoPub, setAutoPub] = useState(false);
+  const [autoTime, setAutoTime] = useState("09:30");
 
   async function analyze() {
     setBusy("analyze");
@@ -72,12 +75,31 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
   // 载入朋友圈提醒设置 + 监听定时事件
   useEffect(() => {
     api.friendList().then((r) => {
-      const c = r.config as unknown as { momentsEnabled?: boolean; momentsTime?: string };
+      const c = r.config as unknown as { momentsEnabled?: boolean; momentsTime?: string; momentsAuto?: boolean; momentsAutoTime?: string };
       setMomentsOn(!!c.momentsEnabled);
       if (c.momentsTime) setMomentsTime(c.momentsTime);
+      setAutoPub(!!c.momentsAuto);
+      if (c.momentsAutoTime) setAutoTime(c.momentsAutoTime);
     }).catch(() => {});
     let un: (() => void) | null = null;
     (async () => {
+      // 每天自动发布：到点自动挑今天第一条发布
+      await onEvent("moments-auto-due", async () => {
+        try {
+          const plan = await api.momentsPlan(1);
+          const m = (plan.items ?? [])[0] as Moment | undefined;
+          if (!m) return;
+          const img = await api.imageGenerate(
+            `温暖的生活摄影，${m.image || m.title || m.type}。柔和自然光，真实质感，正能量。画面干净，不要文字，不要人脸特写。`,
+            "1024x1024",
+          );
+          const r = await api.momentsPublish(m.text, { url: img.url });
+          toast(r.published ? "ok" : "error", r.published ? "朋友圈已自动发布" : r.message);
+        } catch (e) {
+          toast("error", `自动发布失败：${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
+
       un = await onEvent("moments-due", () => {
         setTab("moments");
         toast("ok", "到点发朋友圈了：文案和配图准备好了吗？");
@@ -86,6 +108,17 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
     })();
     return () => un?.();
   }, []);
+
+  async function saveAuto(enabled: boolean, time: string) {
+    setAutoPub(enabled);
+    setAutoTime(time);
+    try {
+      await api.momentsAutoConfig(enabled, time);
+      toast("ok", enabled ? `每天 ${time} 自动发布朋友圈` : "已关闭自动发布");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function saveMomentsCfg(enabled: boolean, time: string) {
     setMomentsOn(enabled);
@@ -329,8 +362,19 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
                   onChange={(e) => saveMomentsCfg(momentsOn, e.target.value)}
                   style={{ padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)" }} />
                 <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
-                  到点会提醒，文案和配图提前备好，你复制粘贴就能发
+                  到点提醒，文案和配图提前备好
                 </span>
+                <span style={{ width: 1, height: 14, background: "var(--line)", margin: "0 4px" }} />
+                <label className="flex items-center gap-1.5" style={{ fontSize: 12, color: "var(--danger)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={autoPub}
+                    onChange={(e) => saveAuto(e.target.checked, autoTime)}
+                    style={{ accentColor: "var(--danger)", width: 14, height: 14 }} />
+                  每天自动发布
+                </label>
+                <input type="time" value={autoTime}
+                  onChange={(e) => saveAuto(autoPub, e.target.value)}
+                  style={{ padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)" }} />
+                <span style={{ fontSize: 10, color: "var(--faint)" }}>（会自动配图并真发出去）</span>
               </div>
 
               {moments.length > 0 && (
@@ -379,18 +423,40 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
                         {m.type}
                       </span>
                       <span style={{ fontSize: 11, color: "var(--muted)" }}>{m.title}</span>
-                      <button onClick={async () => {
-                        try {
-                          const r = await api.momentsPrepare(m.text, imgUrls[i]);
-                          toast("ok", r.message);
-                        } catch (e) {
-                          toast("error", e instanceof Error ? e.message : String(e));
-                        }
-                      }}
-                        className="ml-auto flex items-center gap-1 rounded"
-                        style={{ padding: "3px 10px", fontSize: 10.5, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
-                        <Send size={9} /> 准备发布
-                      </button>
+                      <div className="ml-auto flex items-center gap-1">
+                        <button onClick={async () => {
+                          if (!imgs[i]) { toast("error", "先生成配图再发布"); return; }
+                          setPubBusy(i);
+                          try {
+                            const r = await api.momentsPublish(m.text, {
+                              url: imgUrls[i] || undefined,
+                              dataUrl: imgUrls[i] ? undefined : imgs[i],
+                            });
+                            if (r.published) toast("ok", r.message);
+                            else toast("error", r.message);
+                          } catch (e) {
+                            toast("error", e instanceof Error ? e.message : String(e));
+                          } finally { setPubBusy(-1); }
+                        }}
+                          disabled={pubBusy >= 0}
+                          className="flex items-center gap-1 rounded"
+                          style={{ padding: "3px 10px", fontSize: 10.5, fontWeight: 600, background: "var(--ok)", color: "#fff", opacity: pubBusy >= 0 ? 0.6 : 1 }}>
+                          {pubBusy === i ? <Loader2 size={9} className="animate-spin" /> : <Send size={9} />}
+                          发布到朋友圈
+                        </button>
+                        <button onClick={async () => {
+                          try {
+                            const r = await api.momentsPrepare(m.text, imgUrls[i]);
+                            toast("ok", r.message);
+                          } catch (e) {
+                            toast("error", e instanceof Error ? e.message : String(e));
+                          }
+                        }}
+                          className="rounded"
+                          style={{ padding: "3px 8px", fontSize: 10, border: "1px solid var(--line)", color: "var(--muted)" }}>
+                          半自动
+                        </button>
+                      </div>
                     </div>
                     <p style={{ fontSize: 12.5, lineHeight: 1.8, color: "var(--text)", whiteSpace: "pre-wrap" }}>{m.text}</p>
 

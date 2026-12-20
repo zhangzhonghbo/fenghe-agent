@@ -333,6 +333,8 @@ pub fn run() {
             group::video_generate,
             group::video_watch_start,
             group::moments_prepare,
+            group::moments_publish,
+            group::moments_auto_config,
             group::image_save,
             group::reveal_file,
             wechat::app_platform,

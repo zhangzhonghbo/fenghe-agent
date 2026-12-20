@@ -225,6 +225,8 @@ export const api = {
       config: {
         enabled: boolean; time: string; intervalDays: number;
         dailyMax: number; weeklyMax: number;
+        momentsEnabled?: boolean; momentsTime?: string;
+        momentsAuto?: boolean; momentsAutoTime?: string;
         policies?: { tag: string; enabled: boolean; intervalDays: number; dailyMax: number; toneGroup: string }[];
       };
     }>("friend_list"),
@@ -268,6 +270,12 @@ export const api = {
     call<{ ok: boolean; message: string }>("video_watch_start", {
       prompt, seconds: seconds ?? null, aspect: aspect ?? null,
     }),
+  momentsPublish: (text: string, img: { path?: string; url?: string; dataUrl?: string }) =>
+    call<{ ok: boolean; published: boolean; image?: string; message: string }>("moments_publish", {
+      text, imagePath: img.path ?? null, imageUrl: img.url ?? null, imageData: img.dataUrl ?? null,
+    }),
+  momentsAutoConfig: (enabled: boolean, time: string) =>
+    call<{ ok: boolean; enabled: boolean; time: string }>("moments_auto_config", { enabled, time }),
   momentsPrepare: (text: string, imagePath?: string) =>
     call<{ ok: boolean; opened: boolean; copied: boolean; imagePath: string; message: string }>(
       "moments_prepare", { text, imagePath: imagePath ?? null }),

@@ -435,6 +435,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       ] } as T;
     case "video_watch_start":
       return { ok: true, message: "已在后台排队，队列空时自动生成并通知你" } as T;
+    case "moments_publish":
+      return { ok: true, published: true, message: "已发到朋友圈" } as T;
     case "moments_prepare":
       return { ok: true, opened: true, copied: true, imagePath: "", message: "朋友圈已打开，文案已复制" } as T;
     case "video_generate":

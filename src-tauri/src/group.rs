@@ -673,3 +673,179 @@ async fn group_video_try(
     }
     Ok(None)
 }
+
+/// 全自动发朋友圈：打开朋友圈 → 发表 → 选图 → 输入文案 → 发表
+/// 实测可行（微信 4.2.1 / macOS）。图片先存到 ~/Downloads/朋友圈配图/ 便于选图框定位。
+#[tauri::command]
+pub async fn moments_publish(
+    app: tauri::AppHandle,
+    text: String,
+    image_path: Option<String>,
+    image_url: Option<String>,
+    image_data: Option<String>,
+) -> AppResult<Value> {
+    use base64::Engine;
+
+    let txt = text.trim().to_string();
+    if txt.is_empty() {
+        return Err(AppError::Message("朋友圈内容为空".into()));
+    }
+
+    // 1) 准备图片：存到 ~/Downloads/朋友圈配图/
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let dir = std::path::Path::new(&home).join("Downloads/朋友圈配图");
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Message(format!("建目录失败: {e}")))?;
+    let stamp = chrono::Local::now().format("%m%d-%H%M%S");
+    let fname = format!("朋友圈_{stamp}.png");
+    let fpath = dir.join(&fname);
+
+    if let Some(d) = image_data {
+        let b64 = d.split(',').nth(1).unwrap_or("");
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64)
+            .map_err(|e| AppError::Message(format!("图片解码失败: {e}")))?;
+        std::fs::write(&fpath, bytes).map_err(|e| AppError::Message(format!("写图失败: {e}")))?;
+    } else if let Some(p) = image_path.filter(|p| !p.trim().is_empty()) {
+        std::fs::copy(&p, &fpath).map_err(|e| AppError::Message(format!("复制图失败: {e}")))?;
+    } else if let Some(u) = image_url.filter(|u| !u.trim().is_empty()) {
+        let st = std::process::Command::new("curl")
+            .args(["-sSL", "--max-time", "60", "-o"]).arg(&fpath).arg(&u)
+            .status().map_err(|e| AppError::Message(format!("下载失败: {e}")))?;
+        if !st.success() { return Err(AppError::Message("图片下载失败".into())); }
+    } else {
+        return Err(AppError::Message("需要一张配图（朋友圈发表必须带图）".into()));
+    }
+
+    let lock = app.state::<crate::wechat::WxLock>();
+    let a = lock.0.clone();
+    let fname2 = fname.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<serde_json::Value> {
+        let bridge = |cmd: &str, extra: serde_json::Value| -> AppResult<Value> {
+            crate::wechat::run_bridge2(&a, cmd, extra, 25)
+        };
+        let wait = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+
+        // ① 发现 → 朋友圈
+        bridge("axclick", serde_json::json!({ "title": "发现" }))?;
+        wait(1400);
+        bridge("axclick", serde_json::json!({ "title": "朋友圈" }))?;
+        wait(3000);
+
+        // ② 点工具栏「发表」（第一个匹配的就是它）
+        bridge("axclick", serde_json::json!({ "title": "发表" }))?;
+        wait(3000);
+
+        // ③ 选文件框：左栏「下载」
+        bridge("axclick", serde_json::json!({ "title": "下载" }))?;
+        wait(2200);
+
+        // 进「朋友圈配图」文件夹
+        bridge("axclick", serde_json::json!({ "title": "朋友圈配图" }))?;
+        wait(600);
+        bridge("axclick", serde_json::json!({ "title": "打开" }))?;
+        wait(1800);
+
+        // 选刚存的图
+        bridge("axclick", serde_json::json!({ "title": fname2 }))?;
+        wait(600);
+        bridge("axclick", serde_json::json!({ "title": "打开" }))?;
+        wait(3000);
+
+        // ④ 找输入框并点击
+        let probe = bridge("axprobe", serde_json::json!({ "kw": "" }))?;
+        let hits = probe.get("hits").and_then(|h| h.as_array()).cloned().unwrap_or_default();
+        let mut ta: Option<(f64, f64)> = None;
+        let mut pub_btn: Option<(f64, f64)> = None;
+        for h in &hits {
+            let role = h.get("role").and_then(|r| r.as_str()).unwrap_or("");
+            let x = h.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let y = h.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if role == "AXTextArea" && ta.is_none() { ta = Some((x, y)); }
+            // 编辑器里的「发表」在下方（y 明显大于工具栏）
+            let t = h.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            if role == "AXButton" && t == "发表" && y > 400.0 { pub_btn = Some((x, y)); }
+        }
+        let (tx, ty) = ta.ok_or_else(|| AppError::Message("没找到朋友圈输入框".into()))?;
+        bridge("clickxy", serde_json::json!({ "x": tx, "y": ty }))?;
+        wait(600);
+
+        // ⑤ 输入文案（整串发送）
+        bridge("type", serde_json::json!({ "text": txt }))?;
+        wait(1200);
+
+        // ⑥ 点发表（重新探一次坐标，编辑器可能在输入后位移）
+        let probe2 = bridge("axprobe", serde_json::json!({ "kw": "" }))?;
+        let hits2 = probe2.get("hits").and_then(|h| h.as_array()).cloned().unwrap_or_default();
+        let mut btn2: Option<(f64, f64)> = None;
+        for h in &hits2 {
+            let role = h.get("role").and_then(|r| r.as_str()).unwrap_or("");
+            let t = h.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let y = h.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if role == "AXButton" && t == "发表" && y > 400.0 {
+                btn2 = Some((h.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0), y));
+            }
+        }
+        let (bx, by) = btn2.or(pub_btn).ok_or_else(|| AppError::Message("没找到编辑器里的发表按钮".into()))?;
+        bridge("clickxy", serde_json::json!({ "x": bx, "y": by }))?;
+        wait(4000);
+
+        // ⑦ 校验：输入框应该消失
+        let probe3 = bridge("axprobe", serde_json::json!({ "kw": "" }))?;
+        let gone = !probe3.get("hits").and_then(|h| h.as_array())
+            .map(|arr| arr.iter().any(|x| x.get("role").and_then(|r| r.as_str()) == Some("AXTextArea")))
+            .unwrap_or(false);
+
+        Ok(serde_json::json!({ "published": gone, "image": fname2 }))
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))??;
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "published": result.get("published").and_then(|b| b.as_bool()).unwrap_or(false),
+        "image": result.get("image"),
+        "message": if result.get("published").and_then(|b| b.as_bool()).unwrap_or(false) {
+            "已发到朋友圈"
+        } else {
+            "已提交，但没确认成功，请到微信看一下朋友圈"
+        },
+    }))
+}
+
+
+/// 每天定时自动发朋友圈（用今天的排期内容）
+/// 存储：greet.json 里的 momentsAuto / momentsAutoTime / lastMomentsAutoDay
+#[tauri::command]
+pub fn moments_auto_config(
+    store: tauri::State<'_, crate::greet::GreetStore>,
+    enabled: bool,
+    time: String,
+) -> AppResult<Value> {
+    {
+        let mut d = store.0.lock().unwrap();
+        d.moments_auto = enabled;
+        d.moments_auto_time = time.clone();
+        crate::greet::save_public(&d)?;
+    }
+    Ok(serde_json::json!({ "ok": true, "enabled": enabled, "time": time }))
+}
+
+/// 调度器调用：检查是否到点该自动发
+pub fn moments_auto_check(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    let st = app.state::<crate::greet::GreetStore>();
+    let should = {
+        let d = st.0.lock().unwrap();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let now_hm = chrono::Local::now().format("%H:%M").to_string();
+        d.moments_auto
+            && d.last_moments_auto_day != today
+            && now_hm >= d.moments_auto_time
+    };
+    if should {
+        let mut d = st.0.lock().unwrap();
+        d.last_moments_auto_day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let _ = crate::greet::save_public(&d);
+    }
+    should
+}
