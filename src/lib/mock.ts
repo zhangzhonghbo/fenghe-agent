@@ -415,6 +415,30 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
     // ===== 微信客服 =====
     case "app_platform":
       return { os: "macos", arch: "arm64", canReadWeChat: true } as T;
+    case "greet_pending":
+      return { ok: true, totalDue: 4, promptedToday: false, weekCount: 1, weeklyMax: 3, pending: [
+        { id: "f1", name: "李姐 · 餐饮连锁", honorific: "李姐", note: "餐饮连锁，上次说在开店", daysSince: 22, neverGreeted: false },
+        { id: "f2", name: "王总 · 律所", honorific: "王总", note: "律所，抖音没效果", daysSince: 15, neverGreeted: false },
+        { id: "f3", name: "尹東亮", honorific: "東亮", note: "", daysSince: -1, neverGreeted: true },
+      ] } as T;
+    case "friend_list":
+      return { ok: true, config: { enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3 }, friends: [
+        { id: "f1", name: "李姐 · 餐饮连锁", honorific: "李姐", tags: ["朋友"], note: "餐饮连锁", lastGreetAt: "2026-11-28T09:10:00+08:00", enabled: true },
+        { id: "f2", name: "王总 · 律所", honorific: "王总", tags: ["朋友"], note: "律所", lastGreetAt: "2026-12-05T09:10:00+08:00", enabled: true },
+        { id: "f3", name: "尹東亮", honorific: "東亮", tags: ["朋友"], note: "", lastGreetAt: "", enabled: true },
+      ] } as T;
+    case "friend_save":
+    case "friend_delete":
+    case "friend_import":
+    case "greet_config_save":
+    case "greet_mark":
+      return { ok: true } as T;
+    case "greet_suggest":
+      return { ok: true, honorific: "李姐", candidates: [
+        { tone: "应景", text: "李姐，今儿降温了，店里暖气够不够" },
+        { tone: "承接", text: "李姐，上回说要开新店，谈得咋样了" },
+        { tone: "关心", text: "李姐，年底餐饮最忙，你那边人手还撑得住不" },
+      ] } as T;
     case "wx_suggest_one":
       return { ok: true, tone: "简洁", text: "这个真没固定价，得看具体情况。你先说说你们啥情况？", mode: "human" } as T;
     case "wx_chats_scroll":

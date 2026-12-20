@@ -15,6 +15,7 @@ mod localmodel;
 mod objection;
 mod content;
 mod creatorhub;
+mod greet;
 mod handdrawn;
 mod devenv;
 mod error;
@@ -219,6 +220,7 @@ pub fn run() {
         .manage(objection::ObjectionStore(Mutex::new(objection::load_and_seed())))
         .manage(content::ContentStore(Mutex::new(content::load_all())))
         .manage(wechat::HistoryStore::default())
+        .manage(greet::GreetStore::default())
         .manage(creatorhub::ChSession::default())
         .manage(creatorhub::PublishLock::default())
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
@@ -274,6 +276,9 @@ pub fn run() {
                 *settings_state.0.lock().unwrap() = s;
             }
             // 以下服务只有完整版需要；精简版（微信客服）不启动，省内存
+            // 每日问候提醒：精简版也要跑
+            greet::spawn_reminder(handle.clone());
+
             #[cfg(not(feature = "lite"))]
             {
                 relay::spawn_server(handle.clone());
@@ -298,6 +303,14 @@ pub fn run() {
             wechat::wx_history,
             wechat::wx_history_clear,
             wechat::wx_history_delete,
+            greet::friend_list,
+            greet::friend_save,
+            greet::friend_delete,
+            greet::friend_import,
+            greet::greet_config_save,
+            greet::greet_pending,
+            greet::greet_mark,
+            greet::greet_suggest,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

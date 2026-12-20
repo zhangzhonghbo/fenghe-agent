@@ -217,6 +217,30 @@ export const api = {
   replyAssistClear: () => call<void>("reply_assist_clear"),
 
   // 微信桥接（半自动，只操作当前打开的聊天）
+  // ===== 每日问候 =====
+  friendList: () =>
+    call<{
+      ok: boolean;
+      friends: { id: string; name: string; honorific: string; tags: string[]; note: string; lastGreetAt: string; enabled: boolean }[];
+      config: { enabled: boolean; time: string; intervalDays: number; dailyMax: number; weeklyMax: number };
+    }>("friend_list"),
+  friendSave: (friend: Record<string, unknown>) => call<{ ok: boolean }>("friend_save", { friend }),
+  friendDelete: (id: string) => call<{ ok: boolean }>("friend_delete", { id }),
+  friendImport: (names: string[]) => call<{ ok: boolean; added: number }>("friend_import", { names }),
+  greetConfigSave: (config: Record<string, unknown>) => call<{ ok: boolean }>("greet_config_save", { config }),
+  greetPending: () =>
+    call<{
+      ok: boolean;
+      pending: { id: string; name: string; honorific: string; note: string; daysSince: number; neverGreeted: boolean }[];
+      totalDue: number;
+      promptedToday: boolean;
+      weekCount: number;
+      weeklyMax: number;
+    }>("greet_pending"),
+  greetMark: (id: string) => call<{ ok: boolean }>("greet_mark", { id }),
+  greetSuggest: (id: string, style?: string) =>
+    call<{ ok: boolean; honorific: string; candidates: { tone: string; text: string }[] }>(
+      "greet_suggest", { id, style: style ?? null }),
   appPlatform: () =>
     call<{ os: string; arch: string; canReadWeChat: boolean }>("app_platform"),
   wxSuggestOne: (args: { context: string; lastText: string; tone: string; mode: "regen" | "human" | "shorter"; extraContext?: string; agentId?: string }) =>

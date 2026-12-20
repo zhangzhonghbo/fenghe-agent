@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle, Calendar, Check, ChevronDown, Copy, Loader2, Plus, RefreshCw,
+  Settings2, Sparkles, Trash2, UserPlus, Users, X,
+} from "lucide-react";
+import { api } from "../lib/api";
+import { onEvent } from "../lib/events";
+import { useToast } from "../components/UI";
+
+/**
+ * 每日问候
+ *
+ * 设计原则：只提醒、只生成，**绝不自动发送**。
+ * 复制出去自己发，避免微信判定营销号。
+ */
+
+type Friend = {
+  id: string; name: string; honorific: string; tags: string[];
+  note: string; lastGreetAt: string; enabled: boolean;
+};
+type Cfg = { enabled: boolean; time: string; intervalDays: number; dailyMax: number; weeklyMax: number };
+type Pending = {
+  id: string; name: string; honorific: string; note: string;
+  daysSince: number; neverGreeted: boolean;
+};
+
+const STYLE_LABEL: Record<string, string> = {
+  应景: "应景", 承接: "承接", 关心: "关心", 简洁: "简洁", 详细: "详细", 安抚: "安抚",
+};
+
+export default function Greet() {
+  const toast = useToast();
+  const [tab, setTab] = useState<"today" | "friends" | "settings">("today");
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [meta, setMeta] = useState({ totalDue: 0, weekCount: 0, weeklyMax: 3, promptedToday: false });
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [cfg, setCfg] = useState<Cfg>({ enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3 });
+  const [busy, setBusy] = useState("");
+  const [greets, setGreets] = useState<Record<string, { tone: string; text: string }[]>>({});
+  const [done, setDone] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState("");
+  const [newName, setNewName] = useState("");
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [p, f] = await Promise.all([api.greetPending(), api.friendList()]);
+      setPending(p.pending ?? []);
+      setMeta({
+        totalDue: p.totalDue ?? 0,
+        weekCount: p.weekCount ?? 0,
+        weeklyMax: p.weeklyMax ?? 3,
+        promptedToday: p.promptedToday ?? false,
+      });
+      setFriends(f.friends ?? []);
+      if (f.config) setCfg(f.config);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    loadAll();
+    let un: (() => void) | null = null;
+    (async () => {
+      un = await onEvent("greet-due", () => {
+        setTab("today");
+        loadAll();
+      });
+    })();
+    return () => un?.();
+  }, [loadAll]);
+
+  async function genGreet(f: Pending, style?: string) {
+    setBusy(`g-${f.id}`);
+    try {
+      const r = await api.greetSuggest(f.id, style);
+      setGreets((m) => ({ ...m, [f.id]: r.candidates ?? [] }));
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function genAll() {
+    setBusy("all");
+    for (const f of pending) {
+      try {
+        const r = await api.greetSuggest(f.id);
+        setGreets((m) => ({ ...m, [f.id]: r.candidates ?? [] }));
+      } catch { /* 单个失败不影响其他 */ }
+    }
+    setBusy("");
+  }
+
+  async function markDone(f: Pending) {
+    try {
+      await api.greetMark(f.id);
+      setDone((m) => ({ ...m, [f.id]: true }));
+      toast("ok", `已记录：问候了 ${f.honorific || f.name}`);
+      loadAll();
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function addFriend() {
+    if (!newName.trim()) return;
+    try {
+      await api.friendSave({ id: "", name: newName.trim(), honorific: "", tags: ["朋友"], note: "", lastGreetAt: "", enabled: true });
+      setNewName("");
+      toast("ok", "已添加");
+      loadAll();
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col" style={{ background: "var(--bg)" }}>
+      {/* 顶部 */}
+      <div className="flex items-center gap-2 px-5 py-3 shrink-0"
+        style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}>
+        <Calendar size={15} style={{ color: "var(--accent)" }} />
+        <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>每日问候</span>
+        <div className="ml-3 flex items-center gap-1">
+          {([["today", "今天"], ["friends", "朋友"], ["settings", "提醒设置"]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)}
+              className="rounded-lg"
+              style={{
+                padding: "4px 12px", fontSize: 12,
+                background: tab === k ? "var(--accent-soft)" : "transparent",
+                color: tab === k ? "var(--accent)" : "var(--muted)",
+                fontWeight: tab === k ? 700 : 500,
+              }}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <button onClick={loadAll} className="ml-auto flex items-center gap-1 rounded-lg"
+          style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
+          <RefreshCw size={11} /> 刷新
+        </button>
+      </div>
+
+      {/* 安全提示 */}
+      <div className="flex items-start gap-2 px-5 py-2 shrink-0"
+        style={{ background: "rgba(24,160,88,.06)", borderBottom: "1px solid rgba(24,160,88,.18)" }}>
+        <Check size={12} style={{ color: "var(--ok)", marginTop: 2, flexShrink: 0 }} />
+        <span style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.7 }}>
+          这里只提醒、只生成文案。<b style={{ color: "var(--ok)" }}>不会自动发送</b>
+          ——自动群发会被微信判定营销号。复制出去自己发，安全。
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="mx-auto" style={{ maxWidth: 820 }}>
+
+          {/* ===== 今天 ===== */}
+          {tab === "today" && (
+            <>
+              <div className="mb-3 flex items-center gap-3">
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {meta.totalDue > 0
+                    ? `有 ${meta.totalDue} 位朋友超过 ${cfg.intervalDays} 天没联系`
+                    : "暂时没有需要问候的朋友"}
+                </span>
+                {meta.totalDue > 0 && (
+                  <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                    本周已提醒 {meta.weekCount}/{meta.weeklyMax} 次
+                  </span>
+                )}
+                {pending.length > 0 && (
+                  <button onClick={genAll} disabled={!!busy}
+                    className="ml-auto flex items-center gap-1.5 rounded-lg"
+                    style={{ padding: "6px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: busy ? 0.6 : 1 }}>
+                    {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                    {busy === "all" ? "生成中…" : "全部生成问候"}
+                  </button>
+                )}
+              </div>
+
+              {pending.length === 0 && (
+                <div className="rounded-xl py-14 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                  <Calendar size={26} style={{ color: "var(--faint)", margin: "0 auto 8px" }} />
+                  <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 4 }}>今天不用问候谁</p>
+                  <p style={{ fontSize: 11.5, color: "var(--faint)", lineHeight: 1.8 }}>
+                    超过 {cfg.intervalDays} 天没联系的朋友会自动出现在这里<br />
+                    也可以去「朋友」页添加
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3">
+                {pending.map((f) => {
+                  const list = greets[f.id];
+                  const isDone = done[f.id];
+                  return (
+                    <div key={f.id} className="rounded-xl overflow-hidden"
+                      style={{ background: "var(--surface)", border: `1px solid ${isDone ? "var(--ok)" : "var(--line)"}` }}>
+                      {/* 头部 */}
+                      <div className="flex items-center gap-2.5 px-4 py-3">
+                        <div className="flex items-center justify-center rounded-full shrink-0"
+                          style={{ width: 32, height: 32, background: "var(--accent)", color: "#fff", fontSize: 13, fontWeight: 700 }}>
+                          {(f.honorific || f.name).slice(0, 1)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>
+                            {f.honorific || f.name}
+                          </div>
+                          <div style={{ fontSize: 11, color: "var(--faint)" }}>
+                            {f.name !== (f.honorific || f.name) && `${f.name} · `}
+                            {f.neverGreeted ? "还没问候过" : `${f.daysSince} 天没联系`}
+                            {f.note && ` · ${f.note}`}
+                          </div>
+                        </div>
+                        {isDone ? (
+                          <span className="flex items-center gap-1" style={{ fontSize: 12, color: "var(--ok)" }}>
+                            <Check size={13} /> 已发
+                          </span>
+                        ) : (
+                          <>
+                            <button onClick={() => genGreet(f)} disabled={!!busy}
+                              className="flex items-center gap-1 rounded-lg"
+                              style={{ padding: "5px 12px", fontSize: 11.5, background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-line)" }}>
+                              {busy === `g-${f.id}` ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                              生成问候
+                            </button>
+                            <button onClick={() => markDone(f)}
+                              className="flex items-center gap-1 rounded-lg"
+                              style={{ padding: "5px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}
+                              title="发送后点这里记录">
+                              <Check size={11} /> 已发
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {/* 候选 */}
+                      {list && list.length > 0 && !isDone && (
+                        <div className="px-4 pb-3 flex flex-col gap-2" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                          {list.map((c, i) => (
+                            <div key={i} className="flex items-start gap-2 rounded-lg p-2.5"
+                              style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+                              <span className="rounded shrink-0"
+                                style={{ padding: "1px 7px", fontSize: 10, fontWeight: 700, background: "var(--accent-soft)", color: "var(--accent)" }}>
+                                {STYLE_LABEL[c.tone] ?? c.tone}
+                              </span>
+                              <p style={{ flex: 1, fontSize: 12.5, lineHeight: 1.7, color: "var(--text)" }}>{c.text}</p>
+                              <button onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制，去微信粘贴发送"); }}
+                                className="flex items-center gap-1 rounded shrink-0"
+                                style={{ padding: "4px 10px", fontSize: 11, background: "var(--accent)", color: "#fff" }}>
+                                <Copy size={10} /> 复制
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* ===== 朋友 ===== */}
+          {tab === "friends" && (
+            <>
+              <div className="mb-3 flex items-center gap-2">
+                <div className="flex flex-1 items-center gap-1.5 rounded-lg px-2.5"
+                  style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                  <UserPlus size={12} style={{ color: "var(--faint)" }} />
+                  <input value={newName} onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && addFriend()}
+                    placeholder="添加朋友：填微信备注名，例如「王总-律所」"
+                    style={{ flex: 1, padding: "7px 0", fontSize: 12, background: "transparent", border: "none", outline: "none", color: "var(--text)" }} />
+                </div>
+                <button onClick={addFriend} disabled={!newName.trim()}
+                  className="flex items-center gap-1 rounded-lg"
+                  style={{ padding: "7px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: newName.trim() ? 1 : 0.45 }}>
+                  <Plus size={12} /> 添加
+                </button>
+              </div>
+              <p style={{ fontSize: 11, color: "var(--faint)", marginBottom: 10, lineHeight: 1.7 }}>
+                尊称会自动从备注名推断（王总-律所 → 王总），推断不准可以手动改。
+              </p>
+
+              {friends.length === 0 ? (
+                <div className="rounded-xl py-14 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                  <Users size={26} style={{ color: "var(--faint)", margin: "0 auto 8px" }} />
+                  <p style={{ fontSize: 12.5, color: "var(--text-dim)" }}>还没有朋友，上面添加一个</p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {friends.map((f) => {
+                    const open = expanded === f.id;
+                    return (
+                      <div key={f.id} className="rounded-lg overflow-hidden"
+                        style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                        <button onClick={() => setExpanded(open ? "" : f.id)}
+                          className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left">
+                          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)", minWidth: 60 }}>
+                            {f.honorific || "（未设）"}
+                          </span>
+                          <span className="flex-1 truncate" style={{ fontSize: 11.5, color: "var(--faint)" }}>
+                            {f.name}{f.note && ` · ${f.note}`}
+                          </span>
+                          <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+                            {f.lastGreetAt ? new Date(f.lastGreetAt).toLocaleDateString("zh-CN") : "未问候"}
+                          </span>
+                          <ChevronDown size={13} style={{ color: "var(--faint)", transform: open ? "rotate(180deg)" : "none", transition: ".15s" }} />
+                        </button>
+                        {open && (
+                          <FriendEditor friend={f} onSaved={loadAll} onDeleted={loadAll} toast={toast} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ===== 设置 ===== */}
+          {tab === "settings" && (
+            <div className="rounded-xl p-4" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+              <div className="flex items-center gap-2 mb-3">
+                <Settings2 size={13} style={{ color: "var(--accent)" }} />
+                <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>提醒设置</span>
+              </div>
+
+              <Row label="开启每日提醒">
+                <input type="checkbox" checked={cfg.enabled}
+                  onChange={(e) => saveCfg({ ...cfg, enabled: e.target.checked })}
+                  style={{ accentColor: "var(--accent)", width: 16, height: 16 }} />
+              </Row>
+              <Row label="提醒时间">
+                <input type="time" value={cfg.time}
+                  onChange={(e) => saveCfg({ ...cfg, time: e.target.value })}
+                  style={{ padding: "4px 8px", fontSize: 12, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)" }} />
+              </Row>
+              <Row label="多少天没联系就提醒">
+                <NumInput value={cfg.intervalDays} min={1} max={90} unit="天"
+                  onChange={(v) => saveCfg({ ...cfg, intervalDays: v })} />
+              </Row>
+              <Row label="每次最多提醒几人">
+                <NumInput value={cfg.dailyMax} min={1} max={10} unit="人"
+                  onChange={(v) => saveCfg({ ...cfg, dailyMax: v })} />
+              </Row>
+              <Row label="每周最多提醒几次">
+                <NumInput value={cfg.weeklyMax} min={1} max={7} unit="次"
+                  onChange={(v) => saveCfg({ ...cfg, weeklyMax: v })} />
+              </Row>
+
+              <div className="mt-4 flex items-start gap-2 rounded-lg px-3 py-2"
+                style={{ background: "rgba(217,138,0,.06)", border: "1px solid rgba(217,138,0,.2)" }}>
+                <AlertCircle size={12} style={{ color: "var(--warn)", marginTop: 2, flexShrink: 0 }} />
+                <span style={{ fontSize: 11, lineHeight: 1.75, color: "var(--text-dim)" }}>
+                  建议别设太频繁。默认「7 天 + 每次 3 人 + 每周 3 次」，
+                  已经是很多人能接受的节奏。天天发容易被删好友。
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  async function saveCfg(next: Cfg) {
+    setCfg(next);
+    try {
+      await api.greetConfigSave(next as unknown as Record<string, unknown>);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center py-2" style={{ borderBottom: "1px solid var(--line)" }}>
+      <span style={{ flex: 1, fontSize: 12.5, color: "var(--text-dim)" }}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function NumInput({ value, min, max, unit, onChange }: { value: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center gap-1">
+      <input type="number" value={value} min={min} max={max}
+        onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || min)))}
+        style={{ width: 56, padding: "4px 8px", fontSize: 12, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", textAlign: "center" }} />
+      <span style={{ fontSize: 11.5, color: "var(--faint)" }}>{unit}</span>
+    </div>
+  );
+}
+
+function FriendEditor({ friend, onSaved, onDeleted, toast }: {
+  friend: Friend; onSaved: () => void; onDeleted: () => void; toast: (k: "ok" | "error", m: string) => void;
+}) {
+  const [honorific, setHonorific] = useState(friend.honorific);
+  const [note, setNote] = useState(friend.note);
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api.friendSave({ ...friend, honorific, note });
+      toast("ok", "已保存");
+      onSaved();
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <div className="px-3.5 pb-3" style={{ borderTop: "1px solid var(--line)" }}>
+      <div className="mt-2.5 mb-2">
+        <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>尊称（问候时会这样称呼）</label>
+        <input value={honorific} onChange={(e) => setHonorific(e.target.value)}
+          placeholder="例如：王总 / 李哥 / 陈律师"
+          style={{ width: "100%", padding: "6px 10px", fontSize: 12.5, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+      </div>
+      <div className="mb-2">
+        <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>备注（行业 / 上次聊了什么，问候会更准）</label>
+        <input value={note} onChange={(e) => setNote(e.target.value)}
+          placeholder="例如：餐饮连锁，上次说在开店"
+          style={{ width: "100%", padding: "6px 10px", fontSize: 12.5, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+      </div>
+      <div className="flex items-center gap-2">
+        <button onClick={async () => {
+          if (!confirm(`确认删除「${friend.name}」？`)) return;
+          try { await api.friendDelete(friend.id); onDeleted(); } catch { /* ignore */ }
+        }} className="flex items-center gap-1" style={{ fontSize: 11.5, color: "var(--danger)" }}>
+          <Trash2 size={11} /> 删除
+        </button>
+        <button onClick={save} disabled={saving}
+          className="ml-auto flex items-center gap-1 rounded-lg"
+          style={{ padding: "5px 16px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+          {saving ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} 保存
+        </button>
+      </div>
+    </div>
+  );
+}
