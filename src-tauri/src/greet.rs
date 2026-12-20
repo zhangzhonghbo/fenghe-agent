@@ -632,8 +632,40 @@ pub async fn greet_suggest(
     app: tauri::AppHandle,
     id: String,
     style: Option<String>,
+    stuck: Option<String>,
 ) -> AppResult<Value> {
     use tauri::Manager;
+
+    // 转化卡点：有值时切换成"推进成交"话术，不再是问候
+    let stuck_reason = stuck.unwrap_or_default();
+    let stuck_hint = match stuck_reason.as_str() {
+        "price_no_reply" =>
+            "\n【本次场景：转化推进 · 问了价没回】\n\
+             他问过价格之后就没动静了。不要追问「考虑得怎么样」，也不要降价。\n\
+             话术要做到：把价格问题转成「值不值」的问题，或者给一个不尴尬的台阶让他回应。\n\
+             给三条，分别走：① 换一个具体价值点 ② 降低决策压力（拆小一步）③ 直接给个时间点问他方不方便\n",
+        "need_think" =>
+            "\n【本次场景：转化推进 · 说要考虑】\n\
+             他说要考虑，现在你要推进但不能催。\n\
+             话术要做到：给他一个「可以被考虑的抓手」——一个具体信息、一个同类案例、一个明确的选择题。\n\
+             给三条，分别走：① 补一条他没听过的信息 ② 问他在权衡什么（把卡点问出来）③ 给一个最小起步动作\n",
+        "delaying" =>
+            "\n【本次场景：转化推进 · 一直拖】\n\
+             他一拖再拖，说忙、说过段时间。不能再顺着他拖。\n\
+             话术要做到：温和但明确地设一个时间锚，或者把「做不做」变成「什么时候做」。\n\
+             给三条，分别走：① 给一个具体时间点收口 ② 说出拖着不做的代价（不吓人，就事论事）③ 主动缩小范围让他容易答应\n",
+        "no_response" =>
+            "\n【本次场景：转化推进 · 消息不回】\n\
+             他之前聊过但最近不回消息了。不要连发、不要问「在吗」。\n\
+             话术要做到：给一个「不回也不尴尬」的理由重新开口，内容本身要有价值（不是来催的）。\n\
+             给三条，分别走：① 分享一个跟他有关的信息 ② 一个具体的、只需回一个字的问题 ③ 给个收尾台阶（到期就不打扰了）\n",
+        "budget" =>
+            "\n【本次场景：转化推进 · 预算不够】\n\
+             他觉得贵或者预算紧。不要降价，也不要硬推。\n\
+             话术要做到：给他更低门槛的起步方式，或者让他自己算出这笔钱的价值。\n\
+             给三条，分别走：① 提供更小的起步选项 ② 帮他把投入和产出算一算 ③ 建议他先放着、给个明确的再联系时间\n",
+        _ => "",
+    };
 
     let (friend, days) = {
         let st = app.state::<GreetStore>();
@@ -701,16 +733,48 @@ pub async fn greet_suggest(
     lines.push("（一句，承接备注里上次的话题；备注为空就写最近可能忙的事）".into());
     lines.push("【关心】".into());
     lines.push("（一句，结合对方行业或处境）".into());
-    let system = lines.join("\n");
+    let mut system = lines.join("\n");
+    let mut user_msg = format!("给「{honorific}」写问候");
+    let titles: Vec<&str> = vec!["应景", "承接", "关心"];
+
+    // 转化推进：卡点已知时，换一套提示词写到成交
+    if !stuck_hint.is_empty() {
+        let mut sl: Vec<String> = Vec::new();
+        sl.push(format!("你帮老板推进一个已经聊过、但卡住的客户。今天是 {}。", today));
+        sl.push(format!("对方：{}（备注名：{}）", honorific, friend.name));
+        sl.push(format!("备注：{}", if friend.note.trim().is_empty() { "（无）" } else { friend.note.as_str() }));
+        sl.push(format!("上次联系：{}", gap));
+        sl.push(format!("客户阶段：意向（已表达过兴趣，但还没成交）"));
+        sl.push(stuck_hint.to_string());
+        sl.push(String::new());
+        sl.push("【硬性规则，违反即失败】".into());
+        sl.push(format!("1. 称呼用「{}」，最多出现一次", honorific));
+        sl.push("2. 不催单、不制造紧迫感、不说「最后一天」「名额有限」".into());
+        sl.push("3. 不降价、不给折扣、不承诺效果".into());
+        sl.push("4. 每条 25-60 字，一到两句，口语".into());
+        sl.push("5. 不写「考虑得怎么样」「方便的话回我」这类空话".into());
+        sl.push("6. 每条都要有一个具体的东西：一个信息、一个动作、一个时间点或一个问题".into());
+        sl.push(String::new());
+        sl.push(crate::wechat::HUMAN_RULES.to_string());
+        sl.push("【输出格式，严格照此】".into());
+        sl.push("【应景】".into());
+        sl.push("（第一条推进说法）".into());
+        sl.push("【承接】".into());
+        sl.push("（第二条，换一个角度）".into());
+        sl.push("【关心】".into());
+        sl.push("（第三条，换一个角度）".into());
+        system = sl.join("\n");
+        user_msg = format!("推进「{honorific}」这一步");
+    }
 
     let settings_state = app.state::<crate::store::SettingsStore>();
     let settings = settings_state.0.lock().unwrap().clone();
     let outcome = crate::llm::complete(&settings, &[
         crate::llm::LlmMessage::system(system),
-        crate::llm::LlmMessage::user(format!("给「{honorific}」写问候")),
+        crate::llm::LlmMessage::user(user_msg),
     ], None).await?;
 
-    let cands = crate::replyassist::parse_titled_pub(&outcome.content, &["应景", "承接", "关心"]);
+    let cands = crate::replyassist::parse_titled_pub(&outcome.content, &titles);
     if cands.is_empty() {
         return Err(AppError::Message("没有生成出问候，请重试".into()));
     }
@@ -1106,7 +1170,16 @@ pub async fn friend_diagnose(
 
 /// 今日作战清单：把「该跟进」和「该推进」汇总成一张待办
 #[tauri::command]
-pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
+pub fn daily_plan(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, GreetStore>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+    let extras = {
+        let es = app.state::<crate::contacts_extra::ExtraStore>();
+        let m = es.0.lock().unwrap();
+        m.clone()
+    };
     let d = store.0.lock().unwrap();
     let cfg = &d.config;
     let policies = if cfg.policies.is_empty() { default_policies() } else { cfg.policies.clone() };
@@ -1157,6 +1230,7 @@ pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
             infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
         } else { f.honorific.clone() };
         let ds = { let x = days_since(&f.last_greet_at); if x > 9000 { -1i64 } else { x } };
+        let stuck = extras.get(&f.id).map(|e| e.stuck_reason.clone()).unwrap_or_default();
         convert.push(serde_json::json!({
             "kind": "convert",
             "friendId": f.id,
@@ -1165,6 +1239,7 @@ pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
             "tag": f.tags.first().cloned().unwrap_or_default(),
             "reason": if f.note.is_empty() { "已表达意向".to_string() } else { f.note.clone() },
             "daysSince": ds,
+            "stuckReason": stuck,
         }));
     }
 

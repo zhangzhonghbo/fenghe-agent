@@ -452,7 +452,7 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
     case "wx_send_to":
       return { ok: true, chatTitle: "李姐" } as T;
     case "contact_extra_all":
-      return { ok: true, map: {} } as T;
+      return { ok: true, map: { "fr-1": { phone: "", wechatId: "", stuckReason: "need_think" } } } as T;
     case "contact_extra_set":
       return { ok: true } as T;
     case "contacts_export_csv":

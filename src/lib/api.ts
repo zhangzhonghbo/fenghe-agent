@@ -274,8 +274,10 @@ export const api = {
     call<{ ok: boolean; chatTitle: string }>("wx_send_to", { name, text }),
   contactExtraAll: () =>
     call<{ ok: boolean; map: Record<string, { phone: string; wechatId: string }> }>("contact_extra_all"),
-  contactExtraSet: (friendId: string, phone?: string, wechatId?: string) =>
-    call<{ ok: boolean }>("contact_extra_set", { friendId, phone: phone ?? null, wechatId: wechatId ?? null }),
+  contactExtraSet: (friendId: string, phone?: string, wechatId?: string, stuckReason?: string) =>
+    call<{ ok: boolean }>("contact_extra_set", {
+      friendId, phone: phone ?? null, wechatId: wechatId ?? null, stuckReason: stuckReason ?? null,
+    }),
   contactsExportCsv: (onlyWithContact?: boolean) =>
     call<{ ok: boolean; path: string; dir: string; count: number }>("contacts_export_csv", {
       onlyWithContact: onlyWithContact ?? false,
@@ -353,7 +355,7 @@ export const api = {
       "greet_send", { id, text }),
   todayEvent: () =>
     call<{ ok: boolean; today: string; events: { name: string; kind: string; date: string; daysAway: number }[] }>("today_event"),
-  greetSuggest: (id: string, style?: string) =>
+  greetSuggest: (id: string, style?: string, stuck?: string) =>
     call<{ ok: boolean; honorific: string; candidates: { tone: string; text: string }[] }>(
       "greet_suggest", { id, style: style ?? null }),
   appPlatform: () =>

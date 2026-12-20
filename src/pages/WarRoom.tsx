@@ -13,6 +13,7 @@ import { useToast } from "../components/UI";
  */
 
 type Item = {
+  stuckReason?: string;
   kind: "follow" | "convert" | "acquire";
   friendId: string;
   name: string;
@@ -27,6 +28,15 @@ const KIND_META: Record<string, { label: string; color: string; icon: React.Reac
   convert: { label: "转化", color: "var(--warn)", icon: <Target size={12} /> },
   acquire: { label: "获客", color: "var(--violet)", icon: <TrendingUp size={12} /> },
 };
+
+const STUCK_OPTIONS = [
+  { key: "", label: "未标注", color: "var(--faint)" },
+  { key: "price_no_reply", label: "问价后没回", color: "var(--warn)" },
+  { key: "need_think", label: "说要考虑", color: "var(--accent)" },
+  { key: "delaying", label: "一直拖", color: "var(--violet)" },
+  { key: "no_response", label: "消息不回", color: "var(--muted)" },
+  { key: "budget", label: "预算不够", color: "var(--danger)" },
+];
 
 export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) {
   const toast = useToast();
@@ -66,7 +76,7 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   async function genOne(it: Item) {
     setBusy(keyOf(it));
     try {
-      const r = await api.greetSuggest(it.friendId);
+      const r = await api.greetSuggest(it.friendId, undefined, it.stuckReason || undefined);
       setDrafts((m) => ({ ...m, [keyOf(it)]: r.candidates ?? [] }));
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -83,12 +93,23 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
     setBusy("all");
     for (const it of selectedList) {
       try {
-        const r = await api.greetSuggest(it.friendId);
+        const r = await api.greetSuggest(it.friendId, undefined, it.stuckReason || undefined);
         setDrafts((m) => ({ ...m, [keyOf(it)]: r.candidates ?? [] }));
       } catch { /* 单个失败跳过 */ }
     }
     setBusy("");
     toast("ok", `已为 ${selectedList.length} 位生成话术`);
+  }
+
+  async function setStuck(it: Item, reason: string) {
+    try {
+      await api.contactExtraSet(it.friendId, undefined, undefined, reason);
+      setConvert((cs) => cs.map((x) => x.friendId === it.friendId ? { ...x, stuckReason: reason } : x));
+      setFollow((cs) => cs.map((x) => x.friendId === it.friendId ? { ...x, stuckReason: reason } : x));
+      toast("ok", "卡点已记下");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
   }
 
   async function sendOne(it: Item, text: string) {
@@ -289,7 +310,97 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                   style={{ fontSize: 11, color: "var(--faint)" }}>取消</button>
               </div>
               <Section title="跟进 · 保持联系" items={follow} color="var(--accent)" expand={expandFollow} setExpand={setExpandFollow} />
-              <Section title="转化 · 推进成交" items={convert} color="var(--warn)" expand={expandConvert} setExpand={setExpandConvert} />
+              {/* 转化：按卡点分组 */}
+              {convert.length > 0 && (
+                <div className="mb-4">
+                  <div className="mb-2 flex items-center gap-2">
+                    <span style={{ width: 3, height: 13, background: "var(--warn)", borderRadius: 2 }} />
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>转化 · 推进成交</span>
+                    <span style={{ fontSize: 11, color: "var(--faint)" }}>共 {convert.length} 项，按卡点分组</span>
+                    <button onClick={() => setExpandConvert(9999)}
+                      className="ml-auto rounded"
+                      style={{ padding: "2px 9px", fontSize: 10.5, color: "var(--accent)", border: "1px solid var(--accent-line)", background: "var(--accent-soft)" }}>
+                      全部展开
+                    </button>
+                  </div>
+
+                  {STUCK_OPTIONS.map((opt) => {
+                    const items = convert.filter((c) => (c.stuckReason || "") === opt.key);
+                    if (items.length === 0) return null;
+                    const show = items.slice(0, expandConvert >= 9999 ? items.length : 20);
+                    return (
+                      <div key={opt.key} className="mb-3">
+                        <div className="mb-1.5 flex items-center gap-1.5">
+                          <span className="rounded-full"
+                            style={{ padding: "1px 8px", fontSize: 10.5, fontWeight: 700, background: `${opt.color}18`, color: opt.color, border: `1px solid ${opt.color}44` }}>
+                            {opt.label}
+                          </span>
+                          <span style={{ fontSize: 10.5, color: "var(--faint)" }}>{items.length} 位</span>
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {show.map((it) => {
+                            const k = keyOf(it);
+                            const ds = drafts[k];
+                            const st = sending[k];
+                            return (
+                              <div key={k} className="rounded-xl overflow-hidden"
+                                style={{ background: "var(--surface)", border: `1px solid ${st === "ok" ? "var(--ok)" : "var(--line)"}` }}>
+                                <div className="flex items-start gap-2.5 px-3 py-2">
+                                  <input type="checkbox" checked={!!selected[it.friendId]}
+                                    onChange={(e) => setSelected((m) => ({ ...m, [it.friendId]: e.target.checked }))}
+                                    style={{ accentColor: "var(--accent)", width: 14, height: 14, marginTop: 4 }} />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>{it.honorific || it.name}</span>
+                                      {it.tag && <span className="rounded" style={{ padding: "0 5px", fontSize: 9.5, background: "var(--surface-3)", color: "var(--muted)" }}>{it.tag}</span>}
+                                      <span style={{ fontSize: 10, color: "var(--faint)" }}>
+                                        {it.daysSince >= 0 ? `${it.daysSince} 天没联系` : "还没联系过"}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex items-center gap-1.5">
+                                      <select value={it.stuckReason || ""}
+                                        onChange={(e) => setStuck(it, e.target.value)}
+                                        style={{ padding: "1px 6px", fontSize: 10.5, borderRadius: 5, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text-dim)" }}>
+                                        {STUCK_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                                      </select>
+                                      <button onClick={() => genOne(it)} disabled={!!busy}
+                                        className="rounded"
+                                        style={{ padding: "2px 9px", fontSize: 10.5, color: "var(--accent)", border: "1px solid var(--accent-line)", background: "var(--accent-soft)" }}>
+                                        {busy === k ? "…" : "生成推进话术"}
+                                      </button>
+                                    </div>
+                                    {ds && ds.length > 0 && (
+                                      <div className="mt-1.5 flex flex-col gap-1">
+                                        {ds.map((c, j) => (
+                                          <div key={j} className="flex items-start gap-1.5 rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
+                                            <p style={{ flex: 1, fontSize: 11.5, lineHeight: 1.65, color: "var(--text)" }}>{c.text}</p>
+                                            <button onClick={() => sendOne(it, c.text)} disabled={!!st}
+                                              className="shrink-0 rounded"
+                                              style={{ padding: "2px 8px", fontSize: 10, background: st === "ok" ? "var(--ok)" : "var(--accent)", color: "#fff" }}>
+                                              {st === "ok" ? "已发" : st === k ? "…" : "发"}
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {items.length > show.length && (
+                          <button onClick={() => setExpandConvert(9999)}
+                            className="mt-1.5 w-full rounded py-1.5"
+                            style={{ fontSize: 10.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                            还有 {items.length - show.length} 位，点这里全部展开
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
         </div>

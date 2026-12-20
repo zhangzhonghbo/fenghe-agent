@@ -14,6 +14,9 @@ pub struct Extra {
     pub phone: String,
     #[serde(default)]
     pub wechat_id: String,
+    /// 转化卡点：price_no_reply / need_think / delaying / no_response / budget
+    #[serde(default)]
+    pub stuck_reason: String,
 }
 
 pub struct ExtraStore(pub Mutex<HashMap<String, Extra>>);
@@ -48,12 +51,14 @@ pub fn contact_extra_set(
     friend_id: String,
     phone: Option<String>,
     wechat_id: Option<String>,
+    stuck_reason: Option<String>,
 ) -> AppResult<Value> {
     let mut m = state.0.lock().unwrap();
     let e = m.entry(friend_id.clone()).or_default();
     if let Some(p) = phone { e.phone = p.trim().to_string(); }
     if let Some(w) = wechat_id { e.wechat_id = w.trim().to_string(); }
-    if e.phone.is_empty() && e.wechat_id.is_empty() {
+    if let Some(r) = stuck_reason { e.stuck_reason = r.trim().to_string(); }
+    if e.phone.is_empty() && e.wechat_id.is_empty() && e.stuck_reason.is_empty() {
         m.remove(&friend_id);
     }
     save(&m)?;
@@ -78,7 +83,7 @@ pub fn contacts_export_csv(
     let path = dir.join(format!("联系人_{stamp}.csv"));
 
     let mut rows: Vec<String> = Vec::new();
-    rows.push("姓名,尊称,手机号,微信号,标签,客户阶段,备注,上次问候".to_string());
+    rows.push("姓名,尊称,手机号,微信号,标签,客户阶段,转化卡点,备注,上次问候".to_string());
     let stage_cn = |s: &str| -> &str {
         match s {
             "stranger" => "陌生", "known" => "认识", "trust" => "信任",
@@ -96,14 +101,20 @@ pub fn contacts_export_csv(
                 format!("\"{}\"", t.replace('\n', " "))
             } else { t }
         };
+        let stuck_cn = match e.stuck_reason.as_str() {
+            "price_no_reply" => "问价后没回", "need_think" => "说要考虑",
+            "delaying" => "一直拖", "no_response" => "消息不回", "budget" => "预算不够",
+            _ => "",
+        };
         rows.push(format!(
-            "{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{}",
             esc(&f.name),
             esc(&f.honorific),
             esc(&e.phone),
             esc(&e.wechat_id),
             esc(&f.tags.join("/")),
             stage_cn(&f.stage),
+            stuck_cn,
             esc(&f.note),
             esc(f.last_greet_at.get(0..10).unwrap_or("")),
         ));
