@@ -449,6 +449,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return undefined as T;
     case "image_generate":
       return { ok: true, url: "", dataUrl: "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#f0ede6"/><text x="200" y="150" text-anchor="middle" fill="#b07d4f" font-size="16">示例配图</text></svg>') } as T;
+    case "wx_send_to":
+      return { ok: true, chatTitle: "李姐" } as T;
     case "group_members":
       return { ok: true, chatTitle: "北京律所交流群", totalMembers: 128, partial: true,
         members: ["东哥","紫气东来.","王禧睿-健康管理","郝小慧","鸿雁","点石成金"] } as T;

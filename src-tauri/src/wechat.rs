@@ -1229,3 +1229,53 @@ pub fn wx_history_delete(store: tauri::State<'_, HistoryStore>, id: String) -> A
     let _ = save_history(&list);
     Ok(serde_json::json!({ "ok": true, "total": list.len() }))
 }
+
+/// 给指定联系人发一条消息（只对「最近会话列表」里的人有效，安全起见不做搜索跳转）
+#[tauri::command]
+pub async fn wx_send_to(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, WxLock>,
+    name: String,
+    text: String,
+) -> AppResult<Value> {
+    let _ = app;
+    if name.trim().is_empty() || text.trim().is_empty() {
+        return Err(AppError::Message("联系人或内容为空".into()));
+    }
+    let a = lock.0.clone();
+    let name2 = name.clone();
+    let text2 = text.clone();
+
+    let r = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        // ① 在会话列表里点开这个人
+        let sel = run_bridge2(&a, "select", serde_json::json!({ "name": name2 }), 20)?;
+        if sel.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            let e = sel.get("error").and_then(|v| v.as_str()).unwrap_or("没找到这个人");
+            return Err(AppError::Message(format!(
+                "{e}。请先在微信里打开和「{name2}」的对话，再点发送。"
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(900));
+
+        // ② 确认真的切过去了
+        let cur = run_bridge2(&a, "current", serde_json::json!({}), 20)?;
+        let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("");
+        if !title.contains(&name2) && !name2.contains(title) {
+            return Err(AppError::Message(format!(
+                "当前对话是「{title}」，没有切到「{name2}」。为防误发，已中止。"
+            )));
+        }
+
+        // ③ 发送
+        let s = run_bridge2(&a, "send", serde_json::json!({ "text": text2 }), 30)?;
+        if s.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            let e = s.get("error").and_then(|v| v.as_str()).unwrap_or("发送失败");
+            return Err(AppError::Message(e.to_string()));
+        }
+        Ok(serde_json::json!({ "ok": true, "chatTitle": title }))
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))??;
+
+    Ok(r)
+}

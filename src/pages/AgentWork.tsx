@@ -256,6 +256,7 @@ function HunterBoard() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [q, setQ] = useState("");
+  const [confirmSend, setConfirmSend] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -286,6 +287,25 @@ function HunterBoard() {
       const r = await api.greetSuggest(c.id, "curious");
       const first = (r.candidates ?? [])[0];
       if (first) setDrafts((m) => ({ ...m, [c.id]: first.text }));
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
+  }
+
+  async function sendTo(c: Cand) {
+    const text = drafts[c.id];
+    if (!text) return;
+    // 二次确认（防误发）
+    if (confirmSend !== c.id) {
+      setConfirmSend(c.id);
+      setTimeout(() => setConfirmSend((cur) => (cur === c.id ? "" : cur)), 4000);
+      return;
+    }
+    setConfirmSend("");
+    setBusy(c.id);
+    try {
+      const r = await api.wxSendTo(c.name, text);
+      toast("ok", `已发给「${r.chatTitle}」`);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally { setBusy(""); }
@@ -337,13 +357,27 @@ function HunterBoard() {
                 </button>
               </div>
               {drafts[c.id] && (
-                <div className="mt-2 flex items-start gap-2 rounded-lg px-2.5 py-2" style={{ background: "var(--surface-2)" }}>
-                  <p style={{ flex: 1, fontSize: 12, lineHeight: 1.7, color: "var(--text)" }}>{drafts[c.id]}</p>
-                  <button onClick={() => { navigator.clipboard.writeText(drafts[c.id]); toast("ok", "已复制，去微信加好友吧"); }}
-                    className="shrink-0 rounded"
-                    style={{ padding: "3px 10px", fontSize: 11, background: "var(--violet)", color: "#fff" }}>
-                    复制
-                  </button>
+                <div className="mt-2 rounded-lg px-2.5 py-2" style={{ background: "var(--surface-2)" }}>
+                  <p style={{ fontSize: 12, lineHeight: 1.7, color: "var(--text)" }}>{drafts[c.id]}</p>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <button onClick={() => { navigator.clipboard.writeText(drafts[c.id]); toast("ok", "已复制"); }}
+                      className="rounded"
+                      style={{ padding: "3px 10px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)" }}>
+                      复制
+                    </button>
+                    <button onClick={() => sendTo(c)} disabled={busy === c.id}
+                      className="rounded"
+                      style={{
+                        padding: "3px 12px", fontSize: 11, fontWeight: 600,
+                        background: confirmSend === c.id ? "var(--danger)" : "var(--ok)",
+                        color: "#fff", opacity: busy === c.id ? 0.6 : 1,
+                      }}>
+                      {busy === c.id ? "发送中…" : confirmSend === c.id ? "确认发送？" : "发送"}
+                    </button>
+                    <span style={{ fontSize: 10, color: "var(--faint)" }}>
+                      需要他在你的最近会话里
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

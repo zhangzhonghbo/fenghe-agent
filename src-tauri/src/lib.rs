@@ -340,6 +340,7 @@ pub fn run() {
             group::reveal_file,
             wechat::app_platform,
             wechat::wx_send,
+            wechat::wx_send_to,
             wechat::wx_auto_stop,
             wechat::wx_auto_start,
             wechat::wx_auto_config,
