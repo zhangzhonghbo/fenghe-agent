@@ -42,6 +42,7 @@ export const api = {
   scheduleDelete: (id: string) => call<void>("schedule_delete", { id }),
   scheduleToggle: (id: string) => call<import("./types").ScheduleItem[]>("schedule_toggle", { id }),
   // ===== 数字分身 =====
+  kbFillPreset: () => call<{ ok: boolean; added: number; updated: number; total: number }>("kb_fill_preset"),
   kbSeedTemplates: () => call<{ ok: boolean; added: number; total: number }>("kb_seed_templates"),
   kbProfileStatus: () =>
     call<{

@@ -684,6 +684,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return "（浏览器预览）已恢复" as T;
     case "update_check":
       return { current: "1.0.1", latest: "1.0.1", hasUpdate: false, note: "（浏览器预览）当前为最新版" } as T;
+    case "kb_fill_preset":
+      return { ok: true, added: 8, updated: 0, total: 10 } as T;
     case "kb_seed_templates":
       return { ok: true, added: 9, total: 11 } as T;
     case "kb_profile_status":

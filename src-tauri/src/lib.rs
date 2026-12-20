@@ -427,6 +427,7 @@ pub fn run() {
             kb::kb_ingest_file,
             kb::kb_collect_internal,
             kb::kb_seed_templates,
+            kb::kb_fill_preset,
             kb::kb_profile_status,
             kb::style_scan_chat,
             kb::style_build,

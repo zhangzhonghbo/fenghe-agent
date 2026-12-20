@@ -184,6 +184,18 @@ export default function Knowledge() {
               {profile.percent}%
             </span>
             <span style={{ fontSize: 11, color: "var(--faint)" }}>{profile.filled} / {profile.total} 类已填</span>
+            <button
+              onClick={async () => {
+                try {
+                  const r = await api.kbFillPreset();
+                  toast("ok", `已写入你的资料：新增 ${r.added} 张，更新 ${r.updated} 张`);
+                  load(); loadProfile();
+                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+              }}
+              className="rounded-lg"
+              style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
+              填入我的资料
+            </button>
             {profile.filled < profile.total && (
               <button
                 onClick={async () => {
