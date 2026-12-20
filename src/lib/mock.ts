@@ -433,6 +433,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
         { name: "崔泽娜｜童年一课", category: "服务商", industry: "教育培训", honorific: "崔老师", relation: "female", note: "教育机构老师" },
         { name: "大陈通州开店", category: "客户", industry: "门店经营", honorific: "大陈", relation: "peer", note: "通州开店" },
       ] } as T;
+    case "image_generate":
+      return { ok: true, url: "", dataUrl: "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#f0ede6"/><text x="200" y="150" text-anchor="middle" fill="#b07d4f" font-size="16">示例配图</text></svg>') } as T;
     case "group_analyze":
       return { ok: true, chatTitle: "北京律所交流群 (128)", messageCount: 42, suggestedPost: "刚看到有人问抖音没效果。多数律所卡的不是内容，是没人接住咨询。先把私信回复时效拉起来，比多发十条管用。", opportunities: [
         { quote: "我们做了半年抖音，一个咨询都没来", why: "明确痛点+有预算", reply: "半年没咨询不正常。你们私信一般多久回？", strength: 5 },
@@ -442,7 +444,7 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return { ok: true, chatTitle: "北京律所交流群", message: "已发到群里" } as T;
     case "moments_plan":
       return { ok: true, items: [
-        { date: "12-20", type: "干货", title: "账上没钱先看三处", text: "账上没钱，先别急着借钱。先看三处：扩张节奏、应收账龄、资源布局。多数时候钱不是没有，是卡住了。" },
+        { date: "12-20", type: "干货", title: "账上没钱先看三处", text: "账上没钱，先别急着借钱。先看三处：扩张节奏、应收账龄、资源布局。多数时候钱不是没有，是卡住了。", image: "清晨的办公室，一杯冒热气的茶放在账本旁，窗外刚亮" },
         { date: "12-21", type: "生活", title: "冬至", text: "冬至。今天不聊生意，包饺子去。" },
         { date: "12-22", type: "案例", title: "一个餐饮老板", text: "上个月有个做餐饮的老板，三家店两家亏。他以为是选址问题，聊完发现是人效。砍掉两个岗位，第二个月就回正了。" },
       ] } as T;

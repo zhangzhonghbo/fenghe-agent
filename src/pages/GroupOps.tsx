@@ -12,7 +12,7 @@ import { useToast } from "../components/UI";
  */
 
 type Opp = { quote: string; why: string; reply: string; strength: number };
-type Moment = { date: string; type: string; title: string; text: string };
+type Moment = { date: string; type: string; title: string; text: string; image?: string };
 
 export default function GroupOps() {
   const toast = useToast();
@@ -29,6 +29,8 @@ export default function GroupOps() {
 
   // 朋友圈
   const [moments, setMoments] = useState<Moment[]>([]);
+  const [imgs, setImgs] = useState<Record<number, string>>({});
+  const [imgBusy, setImgBusy] = useState<number>(-1);
 
   async function analyze() {
     setBusy("analyze");
@@ -60,6 +62,27 @@ export default function GroupOps() {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally {
       setBusy("");
+    }
+  }
+
+  async function genImage(i: number, m: Moment) {
+    setImgBusy(i);
+    try {
+      const scene = m.image || m.title || m.type;
+      const prompt = `温暖的生活摄影，${scene}。柔和自然光，真实质感，色调温暖，正能量，让中年老板看了会心一笑。画面干净，不要文字，不要水印，不要人脸特写。`;
+      const r = await api.imageGenerate(prompt, "1024x1024");
+      setImgs((x) => ({ ...x, [i]: r.dataUrl }));
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setImgBusy(-1);
+    }
+  }
+
+  async function genAllImages() {
+    for (let i = 0; i < moments.length; i++) {
+      if (imgs[i]) continue;
+      await genImage(i, moments[i]);
     }
   }
 
@@ -254,6 +277,20 @@ export default function GroupOps() {
                 </div>
               )}
 
+              {moments.length > 0 && (
+                <div className="mb-2 flex items-center gap-2">
+                  <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                    共 {moments.length} 条，已配图 {Object.keys(imgs).length} 张
+                  </span>
+                  <button onClick={genAllImages} disabled={imgBusy >= 0}
+                    className="ml-auto flex items-center gap-1.5 rounded-lg"
+                    style={{ padding: "5px 12px", fontSize: 11.5, background: "var(--violet)", color: "#fff", opacity: imgBusy >= 0 ? 0.6 : 1 }}>
+                    {imgBusy >= 0 ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                    全部配图
+                  </button>
+                </div>
+              )}
+
               <div className="flex flex-col gap-2">
                 {moments.map((m, i) => (
                   <div key={i} className="rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
@@ -270,6 +307,37 @@ export default function GroupOps() {
                       </button>
                     </div>
                     <p style={{ fontSize: 12.5, lineHeight: 1.8, color: "var(--text)", whiteSpace: "pre-wrap" }}>{m.text}</p>
+
+                    {/* 配图 */}
+                    <div className="mt-2">
+                      {imgs[i] ? (
+                        <div className="relative">
+                          <img src={imgs[i]} alt="" style={{ width: "100%", borderRadius: 8, display: "block" }} />
+                          <div className="absolute flex gap-1.5" style={{ right: 8, bottom: 8 }}>
+                            <button onClick={() => genImage(i, m)} disabled={imgBusy === i}
+                              className="rounded"
+                              style={{ padding: "4px 10px", fontSize: 11, background: "rgba(0,0,0,.55)", color: "#fff" }}>
+                              换一张
+                            </button>
+                            <button onClick={() => { const a = document.createElement("a"); a.href = imgs[i]; a.download = `${m.date}_${m.title}.png`; a.click(); }}
+                              className="rounded"
+                              style={{ padding: "4px 10px", fontSize: 11, background: "rgba(0,0,0,.55)", color: "#fff" }}>
+                              下载
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button onClick={() => genImage(i, m)} disabled={imgBusy === i}
+                          className="flex items-center gap-1.5 rounded-lg"
+                          style={{ padding: "5px 12px", fontSize: 11.5, border: "1px dashed var(--line-strong)", color: "var(--violet)" }}>
+                          {imgBusy === i ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                          {imgBusy === i ? "出图中…" : "生成配图"}
+                        </button>
+                      )}
+                      {m.image && !imgs[i] && (
+                        <p style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 4 }}>画面：{m.image}</p>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

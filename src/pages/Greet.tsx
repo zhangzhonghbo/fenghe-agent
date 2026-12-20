@@ -189,24 +189,43 @@ export default function Greet() {
         style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}>
         <Calendar size={15} style={{ color: "var(--accent)" }} />
         <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>每日问候</span>
-        <div className="ml-3 flex items-center gap-1">
-          {([["today", "今天"], ["friends", "朋友"], ["settings", "提醒设置"]] as const).map(([k, label]) => (
+        <div className="ml-3 flex items-center gap-1 rounded-lg p-0.5"
+          style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+          {([
+            ["today", "今天该问候", Calendar],
+            ["friends", "朋友管理", Users],
+            ["settings", "提醒设置", Settings2],
+          ] as const).map(([k, label, Icon]) => (
             <button key={k} onClick={() => setTab(k)}
-              className="rounded-lg"
+              className="flex items-center gap-1.5 rounded-md"
               style={{
-                padding: "4px 12px", fontSize: 12,
-                background: tab === k ? "var(--accent-soft)" : "transparent",
+                padding: "5px 14px", fontSize: 12,
+                background: tab === k ? "var(--surface)" : "transparent",
                 color: tab === k ? "var(--accent)" : "var(--muted)",
                 fontWeight: tab === k ? 700 : 500,
+                boxShadow: tab === k ? "0 1px 3px rgba(0,0,0,.08)" : "none",
               }}>
+              <Icon size={12} />
               {label}
             </button>
           ))}
         </div>
-        <button onClick={loadAll} className="ml-auto flex items-center gap-1 rounded-lg"
-          style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
-          <RefreshCw size={11} /> 刷新
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={() => setTab("settings")}
+            className="flex items-center gap-1.5 rounded-lg"
+            style={{
+              padding: "5px 12px", fontSize: 11.5, fontWeight: 600,
+              background: tab === "settings" ? "var(--accent)" : "var(--accent-soft)",
+              color: tab === "settings" ? "#fff" : "var(--accent)",
+              border: "1px solid var(--accent-line)",
+            }}>
+            <Settings2 size={11} /> 问候节奏设置
+          </button>
+          <button onClick={loadAll} className="flex items-center gap-1 rounded-lg"
+            style={{ padding: "5px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
+            <RefreshCw size={11} /> 刷新
+          </button>
+        </div>
       </div>
 
       {/* 安全提示 */}

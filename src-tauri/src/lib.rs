@@ -327,6 +327,7 @@ pub fn run() {
             group::group_analyze,
             group::group_post,
             group::moments_plan,
+            group::image_generate,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

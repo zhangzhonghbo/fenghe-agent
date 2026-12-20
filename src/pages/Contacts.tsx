@@ -87,13 +87,16 @@ export default function Contacts() {
   }
 
   async function classifyUncategorized() {
-    const todo = friends.filter((f) => (f.tags?.[0] ?? "未分类") === "未分类").map((f) => f.name);
+    let todo = friends.filter((f) => (f.tags?.[0] ?? "未分类") === "未分类").map((f) => f.name);
+    let reclassify = false;
     if (todo.length === 0) {
-      toast("ok", "没有「未分类」的联系人了");
-      return;
+      if (friends.length === 0) { toast("error", "还没有联系人，先提取"); return; }
+      // 全部已分类 → 重新分类全部
+      todo = friends.map((f) => f.name);
+      reclassify = true;
     }
     setBusy("classify");
-    setProgress(`AI 正在分类 ${todo.length} 位…`);
+    setProgress(`AI 正在${reclassify ? "重新" : ""}分类 ${todo.length} 位…`);
     try {
       const r = await api.friendClassify(todo);
       if ((r.items?.length ?? 0) === 0) {
@@ -140,14 +143,19 @@ export default function Contacts() {
           共 {friends.length} 位{uncategorized > 0 && `，${uncategorized} 位未分类`}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {uncategorized > 0 && (
-            <button onClick={classifyUncategorized} disabled={!!busy}
-              className="flex items-center gap-1.5 rounded-lg"
-              style={{ padding: "6px 13px", fontSize: 12, fontWeight: 600, background: "var(--violet)", color: "#fff", opacity: busy ? 0.6 : 1 }}>
-              {busy === "classify" ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
-              {busy === "classify" ? "分类中…" : `AI 分类 ${uncategorized} 位`}
-            </button>
-          )}
+          <button onClick={classifyUncategorized} disabled={!!busy || friends.length === 0}
+            className="flex items-center gap-1.5 rounded-lg"
+            title={uncategorized === 0 && friends.length > 0 ? "所有人都已分类，点这里重新分类" : "用 AI 给未分类的联系人打标签"}
+            style={{
+              padding: "6px 13px", fontSize: 12, fontWeight: 600,
+              background: "var(--violet)", color: "#fff",
+              opacity: busy || friends.length === 0 ? 0.5 : 1,
+            }}>
+            {busy === "classify" ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+            {busy === "classify"
+              ? "分类中…"
+              : uncategorized > 0 ? `AI 分类 ${uncategorized} 位` : "重新分类全部"}
+          </button>
           <button onClick={extractAll} disabled={!!busy}
             className="flex items-center gap-1.5 rounded-lg"
             style={{ padding: "6px 13px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: busy ? 0.6 : 1 }}>

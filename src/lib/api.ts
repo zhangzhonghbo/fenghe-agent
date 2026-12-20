@@ -256,6 +256,10 @@ export const api = {
       suggestedPost: string;
     }>("group_analyze"),
   groupPost: (text: string) => call<{ ok: boolean; chatTitle: string; message: string }>("group_post", { text }),
+  imageGenerate: (prompt: string, size?: string) =>
+    call<{ ok: boolean; url: string; dataUrl: string }>("image_generate", {
+      prompt, size: size ?? null,
+    }),
   momentsPlan: (days?: number) =>
     call<{ ok: boolean; items: { date: string; type: string; title: string; text: string }[] }>(
       "moments_plan", { days: days ?? 7 }),

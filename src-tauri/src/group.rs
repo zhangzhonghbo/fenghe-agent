@@ -151,16 +151,26 @@ pub async fn moments_plan(
         "你是老板的私人朋友圈策划。老板做东方决策思维顾问，客户是中小老板。\n\
          {kb_part}\n\
          今天是 {today}。请安排未来 {n} 天的朋友圈内容。\n\n\
-         要求：\n\
-         1. 每天 1 条，类型轮流搭配：\n\
-           干货 / 案例（脱敏）/ 生活 / 观点 / 互动提问 / 客户反馈\n\
-         2. 每条 40-120 字，口语，像自己随手写的，不要公众号腔\n\
-         3. 不要每条都提业务；生活类可以完全不提\n\
-         4. 禁止：感恩、共勉、赋能、欢迎大家交流、有需要的老板私信我\n\
-         5. 禁止承诺效果、报价格、玄学术语\n\
-         6. 每条给一个 type 和一个 title（10字内概括）\n\n\
+         【内容基调 · 最重要】\n\
+         1. **正能量**：每一条读完要让人觉得有劲、有希望、被理解。\n\
+            不抱怨、不焦虑营销、不贩卖恐慌、不写「再不改变就完了」这种话。\n\
+         2. **要共鸣**：写中小老板真实的心事——\n\
+            钱紧、招人难、家人不理解、半夜睡不着、做成一件小事的高兴、\n\
+            员工的一句话、客户的一句谢谢。要具体，不要空喊。\n\
+         3. **像一个真人**：有细节、有画面、有情绪，不要像公众号。\n\
+         4. 允许示弱，允许说不容易，但结尾要落在「还行、能扛、值得」上。\n\n\
+         【硬性规则】\n\
+         - 每条 40-120 字，口语\n\
+         - 不要每条都提业务，生活类完全不提\n\
+         - 禁止：感恩、共勉、赋能、闭环、欢迎交流、需要的老板私信我\n\
+         - 禁止承诺效果、报价格、玄学术语\n\
+         - 每条给：type（干货/案例/生活/观点/互动/心情）、title（10字内）、text（正文）、image（一句配图描述）\n\n\
+         image 要写成**画面描述**，用于 AI 出图：\n\
+         - 温暖、有光、有生活感，适合中年老板看了会心一笑\n\
+         - 例：「清晨的办公室，一杯冒热气的茶放在账本旁，窗外刚亮」\n\
+         - 不要出现文字、不要出现人脸特写\n\n\
          只输出 JSON 数组：\n\
-         [{{\"type\":\"干货\",\"title\":\"账上没钱先看三处\",\"text\":\"正文…\"}}]"
+         [{{\"type\":\"心情\",\"title\":\"账本翻到最后一页\",\"text\":\"正文…\",\"image\":\"画面描述…\"}}]"
     );
 
     let settings_state = app.state::<crate::store::SettingsStore>();
@@ -186,8 +196,92 @@ pub async fn moments_plan(
             "type": it.get("type").and_then(|x| x.as_str()).unwrap_or("干货"),
             "title": it.get("title").and_then(|x| x.as_str()).unwrap_or(""),
             "text": it.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+            "image": it.get("image").and_then(|x| x.as_str()).unwrap_or(""),
         }));
     }
 
     Ok(serde_json::json!({ "ok": true, "items": out }))
+}
+
+/// 用配置的模型 key 生成配图，返回 data URL（前端直接显示）
+#[tauri::command]
+pub async fn image_generate(
+    app: tauri::AppHandle,
+    prompt: String,
+    size: Option<String>,
+) -> AppResult<Value> {
+    use base64::Engine;
+    use tauri::Manager;
+
+    let (key, base) = {
+        let st = app.state::<crate::store::SettingsStore>();
+        let s = st.0.lock().unwrap().clone();
+        let k = s.llm.byok_api_key.clone();
+        let b = if s.llm.byok_endpoint.trim().is_empty() {
+            "https://apihub.agnes-ai.cn/v1".to_string()
+        } else {
+            s.llm.byok_endpoint.clone()
+        };
+        (k, b.trim_end_matches('/').to_string())
+    };
+    if key.trim().is_empty() {
+        return Err(AppError::Message("还没有配置模型 Key，请先到「设置」填写".into()));
+    }
+
+    let body = serde_json::json!({
+        "model": "agnes-image-2.5-flash",
+        "prompt": prompt,
+        "size": size.unwrap_or_else(|| "1024x1024".into()),
+        "n": 1,
+        "response_format": "url",
+    });
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| AppError::Message(format!("HTTP 客户端失败: {e}")))?;
+
+    let resp = client
+        .post(format!("{base}/images/generations"))
+        .header("Authorization", format!("Bearer {key}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AppError::Message(format!("图片接口请求失败: {e}")))?;
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(AppError::Message(format!(
+            "图片生成失败（{status}）：{}",
+            text.chars().take(200).collect::<String>()
+        )));
+    }
+
+    let v: Value = serde_json::from_str(&text)
+        .map_err(|e| AppError::Message(format!("解析失败: {e}")))?;
+    let url = v
+        .get("data")
+        .and_then(|d| d.get(0))
+        .and_then(|d| d.get("url"))
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| AppError::Message("接口没有返回图片地址".into()))?
+        .to_string();
+
+    // 下载图片转 base64，前端可直接显示
+    let bytes = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| AppError::Message(format!("下载图片失败: {e}")))?
+        .bytes()
+        .await
+        .map_err(|e| AppError::Message(format!("读取图片失败: {e}")))?;
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(serde_json::json!({
+        "ok": true,
+        "url": url,
+        "dataUrl": format!("data:image/png;base64,{b64}"),
+    }))
 }
