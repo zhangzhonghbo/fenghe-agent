@@ -17,6 +17,7 @@ export default function MemoPad() {
   const [titleDraft, setTitleDraft] = useState("");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingDel, setPendingDel] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -53,11 +54,20 @@ export default function MemoPad() {
   }
 
   async function del(m: Memo) {
-    if (!confirm(`删除「${m.title}」？`)) return;
+    // 第一次点变成「再点一次」，第二次才真删（Tauri 里 window.confirm 会被拦截）
+    if (pendingDel !== m.id) {
+      setPendingDel(m.id);
+      setTimeout(() => setPendingDel((cur) => (cur === m.id ? "" : cur)), 3000);
+      return;
+    }
+    setPendingDel("");
     try {
       await api.memoDelete(m.id);
+      toast("ok", "已删除");
       load();
-    } catch { /* ignore */ }
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
   }
 
   const shown = memos
@@ -159,8 +169,17 @@ export default function MemoPad() {
                     title="复制" style={{ color: "var(--faint)" }}>
                     <Check size={11} />
                   </button>
-                  <button onClick={() => del(m)} title="删除" style={{ color: "var(--faint)" }}>
+                  <button onClick={() => del(m)}
+                    title={pendingDel === m.id ? "再点一次确认删除" : "删除"}
+                    className="flex items-center gap-0.5 rounded"
+                    style={{
+                      padding: pendingDel === m.id ? "1px 6px" : 0,
+                      fontSize: 10,
+                      color: pendingDel === m.id ? "#fff" : "var(--faint)",
+                      background: pendingDel === m.id ? "var(--danger)" : "transparent",
+                    }}>
                     <Trash2 size={11} />
+                    {pendingDel === m.id && "确认"}
                   </button>
                 </div>
                 <p style={{ fontSize: 12, lineHeight: 1.7, color: "var(--text-dim)", whiteSpace: "pre-wrap" }}>

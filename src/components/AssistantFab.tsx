@@ -7,7 +7,13 @@ import { api } from "../lib/api";
  * 带数字分身（知识库）上下文
  */
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = {
+  role: "user" | "assistant";
+  content: string;
+  image?: string;      // data URL
+  video?: string;      // 本地路径
+};
+type Mode = "text" | "image" | "video";
 
 const QUICK = ["今天该做什么", "帮我写条朋友圈", "怎么回「太贵了」"];
 
@@ -16,6 +22,7 @@ export default function AssistantFab() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<Mode>("text");
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -26,12 +33,20 @@ export default function AssistantFab() {
     const q = (text ?? input).trim();
     if (!q || busy) return;
     setInput("");
-    const next: Msg[] = [...msgs, { role: "user", content: q }];
+    const next: Msg[] = [...msgs, { role: "user", content: `${mode === "image" ? "🖼 " : mode === "video" ? "🎬 " : ""}${q}` }];
     setMsgs(next);
     setBusy(true);
     try {
-      const r = await api.assistantAsk(q, msgs.slice(-8));
-      setMsgs([...next, { role: "assistant", content: r.answer }]);
+      if (mode === "image") {
+        const r = await api.imageGenerate(q, "1024x1024");
+        setMsgs([...next, { role: "assistant", content: "画好了：", image: r.dataUrl }]);
+      } else if (mode === "video") {
+        const r = await api.videoGenerate(q, 5, "9:16");
+        setMsgs([...next, { role: "assistant", content: `视频生成好了（${r.sizeMb}MB）：`, video: r.path }]);
+      } else {
+        const r = await api.assistantAsk(q, msgs.slice(-8).map(({ role, content }) => ({ role, content })));
+        setMsgs([...next, { role: "assistant", content: r.answer }]);
+      }
     } catch (e) {
       setMsgs([...next, { role: "assistant", content: `出错了：${e instanceof Error ? e.message : String(e)}` }]);
     } finally {
@@ -99,6 +114,24 @@ export default function AssistantFab() {
                       whiteSpace: "pre-wrap",
                     }}>
                     {m.content}
+                    {m.image && (
+                      <img src={m.image} alt="" style={{ display: "block", width: "100%", borderRadius: 8, marginTop: 6 }} />
+                    )}
+                    {m.video && (
+                      <div style={{ marginTop: 6 }}>
+                        <video
+                          src={m.video.startsWith("http") ? m.video : `file://${m.video}`}
+                          controls
+                          style={{ display: "block", width: "100%", borderRadius: 8, background: "#000" }}
+                        />
+                        <button
+                          onClick={() => api.revealFile(m.video!)}
+                          style={{ fontSize: 10.5, color: "var(--accent)", marginTop: 4 }}
+                        >
+                          在访达中显示
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -110,6 +143,30 @@ export default function AssistantFab() {
             </div>
           </div>
 
+          {/* 模式切换 */}
+          <div className="flex items-center gap-1 px-2.5 pt-1.5 shrink-0">
+            {([
+              ["text", "💬 文字"],
+              ["image", "🖼 图片"],
+              ["video", "🎬 视频"],
+            ] as [Mode, string][]).map(([k, label]) => (
+              <button key={k} onClick={() => setMode(k)}
+                className="rounded-full"
+                style={{
+                  padding: "2px 10px", fontSize: 10.5,
+                  background: mode === k ? "var(--accent)" : "var(--surface-2)",
+                  color: mode === k ? "#fff" : "var(--text-dim)",
+                  border: `1px solid ${mode === k ? "var(--accent)" : "var(--line)"}`,
+                  fontWeight: mode === k ? 700 : 500,
+                }}>
+                {label}
+              </button>
+            ))}
+            {mode === "video" && (
+              <span style={{ fontSize: 9.5, color: "var(--faint)", marginLeft: 2 }}>免费档约 1-3 分钟</span>
+            )}
+          </div>
+
           {/* 输入 */}
           <div className="flex items-center gap-1.5 px-2.5 py-2 shrink-0"
             style={{ borderTop: "1px solid var(--line)" }}>
@@ -117,7 +174,7 @@ export default function AssistantFab() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } }}
-              placeholder="问点什么…"
+              placeholder={mode === "image" ? "描述你想要的画面…" : mode === "video" ? "描述视频内容…" : "问点什么…"}
               style={{
                 flex: 1, padding: "7px 10px", fontSize: 12, borderRadius: 8,
                 border: "1px solid var(--line)", background: "var(--surface-2)",

@@ -330,6 +330,7 @@ pub fn run() {
             group::moments_plan,
             group::image_generate,
             assistant::assistant_ask,
+            group::video_generate,
             group::image_save,
             group::reveal_file,
             wechat::app_platform,

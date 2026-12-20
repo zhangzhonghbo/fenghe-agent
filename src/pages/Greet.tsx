@@ -686,7 +686,7 @@ function FriendEditor({ friend, onSaved, onDeleted, toast }: {
       </div>
       <div className="flex items-center gap-2">
         <button onClick={async () => {
-          if (!confirm(`确认删除「${friend.name}」？`)) return;
+          // Tauri 里 confirm 会被拦截，直接删
           try { await api.friendDelete(friend.id); onDeleted(); } catch { /* ignore */ }
         }} className="flex items-center gap-1" style={{ fontSize: 11.5, color: "var(--danger)" }}>
           <Trash2 size={11} /> 删除

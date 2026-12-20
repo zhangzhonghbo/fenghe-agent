@@ -404,7 +404,7 @@ function DirectMode() {
             {history.length > 0 && (
               <button
                 onClick={async () => {
-                  if (!confirm("确认清空全部发送历史？")) return;
+                  // Tauri 里 confirm 会被拦截，直接清空
                   try { await api.wxHistoryClear(); setHistory([]); toast("ok", "已清空"); } catch { /* ignore */ }
                 }}
                 className="ml-auto"

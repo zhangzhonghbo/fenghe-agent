@@ -81,6 +81,9 @@ function StageBoard() {
   const [rows, setRows] = useState<StageRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [intents, setIntents] = useState<{ id: string; name: string; honorific: string }[]>([]);
+  // 所有联系人 + 当前展开的阶段
+  const [all, setAll] = useState<{ id: string; name: string; honorific: string; note: string; stage: string; tag: string }[]>([]);
+  const [openStage, setOpenStage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +95,12 @@ function StageBoard() {
         counts[k] = (counts[k] ?? 0) + 1;
       });
       setRows(STAGE_ORDER.map((s) => ({ stage: s.key, label: s.label, color: s.color, count: counts[s.key] ?? 0 })));
+      setAll(friends.map((f) => ({
+        id: f.id, name: f.name, honorific: f.honorific || "",
+        note: (f as { note?: string }).note || "",
+        stage: f.stage || "",
+        tag: ((f as { tags?: string[] }).tags?.[0]) || "未分类",
+      })));
       setIntents(friends.filter((f) => f.stage === "intent").map((f) => ({ id: f.id, name: f.name, honorific: f.honorific })));
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -145,19 +154,65 @@ function StageBoard() {
           {rows.map((r) => {
             const pct = total > 0 ? (r.count / total) * 100 : 0;
             return (
-              <div key={r.label} className="mb-2">
+              <button
+                key={r.label}
+                onClick={() => setOpenStage(openStage === r.stage ? null : r.stage)}
+                className="mb-2 w-full text-left"
+                style={{
+                  padding: "5px 7px", borderRadius: 7,
+                  background: openStage === r.stage ? "var(--surface-2)" : "transparent",
+                  border: `1px solid ${openStage === r.stage ? r.color : "transparent"}`,
+                }}
+              >
                 <div className="flex items-center gap-2 mb-1">
                   <span style={{ width: 52, fontSize: 11.5, color: "var(--text-dim)" }}>{r.label}</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: r.color }}>{r.count}</span>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: r.color }}>{r.count}</span>
                   <span style={{ fontSize: 10, color: "var(--faint)" }}>{pct.toFixed(1)}%</span>
+                  {r.count > 0 && (
+                    <span className="ml-auto" style={{ fontSize: 10, color: "var(--faint)" }}>
+                      {openStage === r.stage ? "收起 ▲" : "看名单 ▼"}
+                    </span>
+                  )}
                 </div>
                 <div style={{ height: 6, borderRadius: 3, background: "var(--surface-3)", overflow: "hidden" }}>
                   <div style={{ width: `${Math.max(0.5, pct)}%`, height: "100%", background: r.color, borderRadius: 3 }} />
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
+
+        {/* 某个阶段的人员名单 */}
+        {openStage !== null && (
+          <div className="mb-4 rounded-xl p-3.5" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+            <div className="flex items-center gap-2 mb-2">
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>
+                「{rows.find((r) => r.stage === openStage)?.label ?? ""}」名单
+              </span>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                {all.filter((f) => f.stage === openStage).length} 位
+              </span>
+              <button onClick={() => setOpenStage(null)} className="ml-auto"
+                style={{ fontSize: 11, color: "var(--muted)" }}>关闭</button>
+            </div>
+            <div className="flex flex-col gap-1" style={{ maxHeight: 320, overflowY: "auto" }}>
+              {all.filter((f) => f.stage === openStage).map((f) => (
+                <div key={f.id} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5"
+                  style={{ background: "var(--surface-2)" }}>
+                  <span style={{ fontSize: 12.5, color: "var(--text)", flex: 1, minWidth: 0 }}>
+                    {f.honorific || f.name}
+                    {f.honorific && <span style={{ fontSize: 10.5, color: "var(--faint)", marginLeft: 5 }}>{f.name}</span>}
+                  </span>
+                  <span className="rounded" style={{ padding: "0 5px", fontSize: 9.5, background: "var(--surface-3)", color: "var(--muted)" }}>{f.tag}</span>
+                  {f.note && <span className="truncate" style={{ fontSize: 10.5, color: "var(--faint)", maxWidth: 160 }}>{f.note}</span>}
+                </div>
+              ))}
+              {all.filter((f) => f.stage === openStage).length === 0 && (
+                <p style={{ fontSize: 11.5, color: "var(--faint)", padding: "8px 0" }}>这个阶段还没有人</p>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* 意向客户 → 转转化推进 */}
         <div className="rounded-xl p-3.5" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>

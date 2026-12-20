@@ -357,3 +357,147 @@ pub fn reveal_file(path: String) -> AppResult<()> {
     }
     Ok(())
 }
+
+/// 生成短视频（Agnes 免费档 agnes-video-2.5-flash，5 秒 720P 免费）
+/// 免费队列经常满，会自动排队重试；完成后下载到本地
+#[tauri::command]
+pub async fn video_generate(
+    app: tauri::AppHandle,
+    prompt: String,
+    seconds: Option<u32>,
+    aspect: Option<String>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    let (key, base) = {
+        let st = app.state::<crate::store::SettingsStore>();
+        let s = st.0.lock().unwrap().clone();
+        let b = if s.llm.byok_endpoint.trim().is_empty() {
+            "https://apihub.agnes-ai.cn/v1".to_string()
+        } else {
+            s.llm.byok_endpoint.clone()
+        };
+        (s.llm.byok_api_key.clone(), b.trim_end_matches('/').to_string())
+    };
+    if key.trim().is_empty() {
+        return Err(AppError::Message("还没有配置模型 Key".into()));
+    }
+
+    let secs = seconds.unwrap_or(5).clamp(4, 12);
+    let ar = aspect.unwrap_or_else(|| "9:16".into());
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| AppError::Message(format!("HTTP 客户端失败: {e}")))?;
+
+    let body = serde_json::json!({
+        "model": "agnes-video-2.5-flash",
+        "mode": "text",
+        "prompt": prompt,
+        "seconds": secs,
+        "aspect_ratio": ar,
+    });
+
+    // 1) 创建任务（503 队列满 → 每 15 秒重试，最多 5 分钟）
+    let mut task_id: Option<String> = None;
+    let mut last_err = String::new();
+    for attempt in 0..20 {
+        let resp = client
+            .post(format!("{base}/videos"))
+            .header("Authorization", format!("Bearer {key}"))
+            .json(&body)
+            .send()
+            .await;
+
+        match resp {
+            Ok(r) => {
+                let status = r.status();
+                let txt = r.text().await.unwrap_or_default();
+                if status.is_success() {
+                    let v: Value = serde_json::from_str(&txt).unwrap_or(Value::Null);
+                    let id = v.get("id").and_then(|x| x.as_str())
+                        .or_else(|| v.pointer("/data/id").and_then(|x| x.as_str()))
+                        .or_else(|| v.get("video_id").and_then(|x| x.as_str()))
+                        .or_else(|| v.get("task_id").and_then(|x| x.as_str()))
+                        .map(String::from);
+                    if let Some(i) = id { task_id = Some(i); break; }
+                    last_err = format!("接口没返回任务ID：{}", txt.chars().take(160).collect::<String>());
+                    break;
+                }
+                if status.as_u16() == 503 {
+                    last_err = "视频队列已满，正在排队…".into();
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    continue;
+                }
+                return Err(AppError::Message(format!(
+                    "创建视频任务失败（{status}）：{}",
+                    txt.chars().take(200).collect::<String>()
+                )));
+            }
+            Err(e) => {
+                last_err = format!("网络错误: {e}");
+                if attempt < 3 {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+                return Err(AppError::Message(last_err));
+            }
+        }
+    }
+    let id = task_id.ok_or_else(|| AppError::Message(
+        if last_err.is_empty() { "没能创建视频任务".into() } else { last_err }
+    ))?;
+
+    // 2) 轮询（每 5 秒，最多 6 分钟）
+    let mut video_url: Option<String> = None;
+    for _ in 0..72 {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let r = client
+            .get(format!("{base}/videos/{id}"))
+            .header("Authorization", format!("Bearer {key}"))
+            .send()
+            .await;
+        let Ok(r) = r else { continue };
+        let txt = r.text().await.unwrap_or_default();
+        let v: Value = serde_json::from_str(&txt).unwrap_or(Value::Null);
+
+        let status = v.get("status").and_then(|s| s.as_str())
+            .or_else(|| v.pointer("/data/status").and_then(|s| s.as_str()))
+            .unwrap_or("");
+
+        if matches!(status, "failed" | "error" | "cancelled") {
+            return Err(AppError::Message(format!("视频生成失败：{}", txt.chars().take(160).collect::<String>())));
+        }
+        if matches!(status, "succeeded" | "completed" | "success" | "done") {
+            video_url = v.pointer("/data/0/url").and_then(|u| u.as_str())
+                .or_else(|| v.get("url").and_then(|u| u.as_str()))
+                .or_else(|| v.get("video_url").and_then(|u| u.as_str()))
+                .or_else(|| v.pointer("/data/video_url").and_then(|u| u.as_str()))
+                .or_else(|| v.pointer("/data/output/url").and_then(|u| u.as_str()))
+                .map(String::from);
+            break;
+        }
+    }
+    let url = video_url.ok_or_else(|| AppError::Message(
+        "视频还在生成中（免费档通常 1-3 分钟）。稍后重试，或到 Agnes 官网查看任务。".into()
+    ))?;
+
+    // 3) 下载
+    let dir = crate::paths::workspace_root(None).join("outputs/短视频");
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Message(format!("建目录失败: {e}")))?;
+    let stamp = chrono::Local::now().format("%m%d-%H%M%S");
+    let path = dir.join(format!("视频_{stamp}.mp4"));
+    let bytes = client.get(&url).send().await
+        .map_err(|e| AppError::Message(format!("下载视频失败: {e}")))?
+        .bytes().await
+        .map_err(|e| AppError::Message(format!("读取视频失败: {e}")))?;
+    std::fs::write(&path, &bytes).map_err(|e| AppError::Message(format!("写文件失败: {e}")))?;
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "url": url,
+        "path": path.to_string_lossy(),
+        "sizeMb": (bytes.len() as f64 / 1024.0 / 1024.0 * 10.0).round() / 10.0,
+    }))
+}

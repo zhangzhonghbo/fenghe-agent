@@ -264,6 +264,10 @@ export const api = {
     call<{ ok: boolean; answer: string }>("assistant_ask", {
       question, history: history ?? null,
     }),
+  videoGenerate: (prompt: string, seconds?: number, aspect?: string) =>
+    call<{ ok: boolean; url: string; path: string; sizeMb: number }>("video_generate", {
+      prompt, seconds: seconds ?? null, aspect: aspect ?? null,
+    }),
   imageSave: (args: { url?: string; dataUrl?: string; filename: string }) =>
     call<{ ok: boolean; path: string; dir: string }>("image_save", {
       url: args.url ?? null, dataUrl: args.dataUrl ?? null, filename: args.filename,
