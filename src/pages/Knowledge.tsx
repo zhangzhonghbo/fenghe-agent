@@ -26,6 +26,11 @@ export default function Knowledge() {
   } | null>(null);
   const [style, setStyle] = useState({ samples: 0, chats: 0 });
   const [styleBusy, setStyleBusy] = useState("");
+  const [candOpen, setCandOpen] = useState(false);
+  const [candChat, setCandChat] = useState("");
+  const [cands, setCands] = useState<{ text: string; already: boolean; on: boolean }[]>([]);
+  const [pasteOpen2, setPasteOpen2] = useState(false);
+  const [pasteBlock, setPasteBlock] = useState("");
   const [askQ, setAskQ] = useState("");
   const [askRes, setAskRes] = useState<{ hitCount: number; topTitle: string; hits: { title: string; score: number; snippet: string }[]; verdict: string } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -164,6 +169,65 @@ export default function Knowledge() {
   }
 
   return (
+    <>
+    {candOpen && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-6"
+        style={{ background: "rgba(10,12,20,.45)" }} onClick={() => setCandOpen(false)}>
+        <div className="flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-2xl"
+          style={{ background: "var(--surface)" }} onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-2 px-5 py-3" style={{ borderBottom: "1px solid var(--line)" }}>
+            <span style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>选哪些是你发的</span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>{candChat}</span>
+            <button onClick={() => setCandOpen(false)} className="ml-auto" style={{ fontSize: 11, color: "var(--faint)" }}>关闭</button>
+          </div>
+          <div className="px-5 py-2" style={{ borderBottom: "1px solid var(--line)", background: "var(--surface-2)" }}>
+            <span style={{ fontSize: 11, color: "var(--faint)", lineHeight: 1.7 }}>
+              微信不提供消息方向，所以要你点一下。只勾<b>你自己发出去</b>的那些（AI 学的是你怎么说，不是别人怎么说）。
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto px-5 py-3">
+            <div className="flex items-center gap-2 mb-2">
+              <button onClick={() => setCands((c) => c.map((x) => ({ ...x, on: true })))}
+                style={{ fontSize: 11, color: "var(--accent)" }}>全选</button>
+              <button onClick={() => setCands((c) => c.map((x) => ({ ...x, on: false })))}
+                style={{ fontSize: 11, color: "var(--faint)" }}>全不选</button>
+              <span className="ml-auto" style={{ fontSize: 11, color: "var(--faint)" }}>
+                已选 {cands.filter((x) => x.on).length} / {cands.length}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1">
+              {cands.map((c, i) => (
+                <label key={i} className="flex items-start gap-2 rounded-lg px-2.5 py-2"
+                  style={{ background: c.on ? "var(--violet)10" : "var(--surface-2)", border: `1px solid ${c.on ? "var(--violet)55" : "var(--line)"}`, cursor: "pointer" }}>
+                  <input type="checkbox" checked={c.on}
+                    onChange={(e) => setCands((cs) => cs.map((x, j) => j === i ? { ...x, on: e.target.checked } : x))}
+                    style={{ accentColor: "var(--violet)", marginTop: 2 }} />
+                  <span style={{ fontSize: 12, lineHeight: 1.7, color: "var(--text)" }}>{c.text}</span>
+                  {c.already && <span style={{ fontSize: 9.5, color: "var(--faint)", marginLeft: "auto", flexShrink: 0 }}>已收录</span>}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 px-5 py-3" style={{ borderTop: "1px solid var(--line)", background: "var(--surface-2)" }}>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>建议扫 3-5 个对话，累计 30 句以上更准</span>
+            <button
+              onClick={async () => {
+                const picked = cands.filter((x) => x.on && !x.already).map((x) => x.text);
+                if (picked.length === 0) { toast("error", "没有选中新消息"); return; }
+                try {
+                  const r = await api.styleAddSamples(picked);
+                  toast("ok", `加入 ${r.added} 句，累计 ${r.total} 条`);
+                  setCandOpen(false); loadProfile();
+                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+              }}
+              className="ml-auto rounded-lg"
+              style={{ padding: "6px 16px", fontSize: 12, fontWeight: 600, background: "var(--violet)", color: "#fff" }}>
+              加入样本
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     <div className="kb-page">
       <div className="agents-head">
         <div>
@@ -268,21 +332,56 @@ export default function Knowledge() {
               在微信里打开一个你聊得最自然的对话，然后点下面按钮。AI 只统计<b>你发出去</b>的消息，
               学会你的句长、口头禅、用词习惯，让分身说话像你。建议扫 3-5 个对话。
             </p>
-            <button
-              onClick={async () => {
-                setStyleBusy("scan");
-                try {
-                  const r = await api.styleScanChat();
-                  toast("ok", `从「${r.chatTitle}」收集 ${r.added} 条，累计 ${r.totalSamples} 条`);
-                  loadProfile();
-                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
-                finally { setStyleBusy(""); }
-              }}
-              disabled={!!styleBusy}
-              className="rounded-lg"
-              style={{ padding: "5px 14px", fontSize: 11.5, border: "1px solid var(--violet)55", color: "var(--violet)", background: "var(--violet)10" }}>
-              {styleBusy === "scan" ? "读取中…" : "学习这个对话"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={async () => {
+                  setStyleBusy("scan");
+                  try {
+                    const r = await api.styleCandidates();
+                    if (r.messages.length === 0) { toast("error", "当前对话没有可用的文字消息，换一个试试"); return; }
+                    setCandChat(r.chatTitle);
+                    setCands(r.messages.map((m) => ({ ...m, on: false })));
+                    setCandOpen(true);
+                  } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                  finally { setStyleBusy(""); }
+                }}
+                disabled={!!styleBusy}
+                className="rounded-lg"
+                style={{ padding: "5px 14px", fontSize: 11.5, border: "1px solid var(--violet)55", color: "var(--violet)", background: "var(--violet)10" }}>
+                {styleBusy === "scan" ? "读取中…" : "学习这个对话"}
+              </button>
+              <button
+                onClick={() => setPasteOpen2((v) => !v)}
+                className="rounded-lg"
+                style={{ padding: "5px 12px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                粘贴我的文字
+              </button>
+            </div>
+
+            {pasteOpen2 && (
+              <div className="mt-2">
+                <textarea
+                  value={pasteBlock}
+                  onChange={(e) => setPasteBlock(e.target.value)}
+                  rows={4}
+                  placeholder="把你平时发微信的话贴进来（多贴几句），会自动按句拆开学习"
+                  style={{ width: "100%", padding: "7px 10px", fontSize: 12, lineHeight: 1.7, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none", resize: "vertical", fontFamily: "inherit" }}
+                />
+                <button
+                  onClick={async () => {
+                    try {
+                      const r = await api.styleAddText(pasteBlock);
+                      toast("ok", `加入 ${r.added} 句，累计 ${r.total} 条`);
+                      setPasteBlock(""); setPasteOpen2(false); loadProfile();
+                    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                  }}
+                  disabled={!pasteBlock.trim()}
+                  className="mt-1 rounded-lg"
+                  style={{ padding: "4px 14px", fontSize: 11.5, fontWeight: 600, background: "var(--violet)", color: "#fff", opacity: pasteBlock.trim() ? 1 : 0.45 }}>
+                  加入样本
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -498,5 +597,6 @@ export default function Knowledge() {
         </div>
       )}
     </div>
+    </>
   );
 }

@@ -700,8 +700,15 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
         { name: "拒绝清单", filled: true, id: "k3", size: 163 },
         { name: "语言指纹", filled: false, size: 0 },
       ] } as T;
-    case "style_scan_chat":
-      return { ok: true, chatTitle: "李姐 · 餐饮连锁", added: 12, totalSamples: 24, scannedChats: 3 } as T;
+    case "style_candidates":
+      return { ok: true, chatTitle: "李姐 · 餐饮连锁", totalSamples: 0, messages: [
+        { text: "看了，行", already: false },
+        { text: "这个可以有，等下发你", already: false },
+        { text: "你先说说什么情况", already: false },
+      ] } as T;
+    case "style_add_samples":
+    case "style_add_text":
+      return { ok: true, added: 3, total: 3 } as T;
     case "style_build":
       return { ok: true, profile: "・句子短，平均 14 字\n・常用「你那边」「先说」「说白了」", samples: 24, avgLen: 14 } as T;
     case "style_status":

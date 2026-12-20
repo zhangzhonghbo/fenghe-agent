@@ -976,12 +976,14 @@ fn save_style(s: &StyleSamples) -> AppResult<()> {
     Ok(())
 }
 
-/// 扫描当前打开的对话，把「我发的」消息收集起来（只收我自己的）
+/// 列出当前对话的消息，供用户勾选「哪些是我发的」
+/// 说明：微信 4.x 的 AX 树不提供消息方向，只能让用户挑（最准）
 #[tauri::command]
-pub async fn style_scan_chat(
+pub async fn style_candidates(
     app: tauri::AppHandle,
     lock: tauri::State<'_, crate::wechat::WxLock>,
 ) -> AppResult<Value> {
+    let _ = app;
     let a = lock.0.clone();
     let cur = tauri::async_runtime::spawn_blocking(move || {
         crate::wechat::run_bridge_public(&a, &["current".into()], 20)
@@ -992,31 +994,67 @@ pub async fn style_scan_chat(
     let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
     let msgs = cur.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
 
-    let mut mine: Vec<String> = msgs.iter()
-        .filter(|m| m.get("kind").and_then(|k| k.as_str()) == Some("out"))
-        .filter_map(|m| m.get("text").and_then(|t| t.as_str()).map(String::from))
-        .map(|t| t.trim().to_string())
-        .filter(|t| t.chars().count() >= 4 && !t.starts_with("[") && !t.starts_with("http"))
-        .collect();
-
-    let mut st = load_style();
-    let before = st.mine.len();
-    for m in mine.drain(..) {
-        if !st.mine.contains(&m) { st.mine.push(m); }
+    let existing: Vec<String> = load_style().mine;
+    let mut out: Vec<Value> = Vec::new();
+    for m in msgs {
+        let kind = m.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+        if kind != "text" { continue; }
+        let t = m.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if t.chars().count() < 4 || t.starts_with('[') || t.starts_with("http") { continue; }
+        if t.contains("撤回") || t.contains("加入了群聊") { continue; }
+        out.push(serde_json::json!({
+            "text": t,
+            "already": existing.contains(&t),
+        }));
     }
-    if st.mine.len() > 800 { let cut = st.mine.len() - 800; st.mine.drain(0..cut); }
-    if !title.is_empty() && !st.scanned_chats.contains(&title) { st.scanned_chats.push(title.clone()); }
-    st.updated_at = chrono::Local::now().to_rfc3339();
-    let added = st.mine.len() - before;
-    save_style(&st)?;
 
     Ok(serde_json::json!({
         "ok": true,
         "chatTitle": title,
-        "added": added,
-        "totalSamples": st.mine.len(),
-        "scannedChats": st.scanned_chats.len(),
+        "messages": out,
+        "totalSamples": existing.len(),
     }))
+}
+
+/// 把用户勾选的消息加入语言样本
+#[tauri::command]
+pub fn style_add_samples(texts: Vec<String>) -> AppResult<Value> {
+    let mut st = load_style();
+    let before = st.mine.len();
+    for t in texts {
+        let s2 = t.trim().to_string();
+        if s2.chars().count() < 4 { continue; }
+        if !st.mine.contains(&s2) { st.mine.push(s2); }
+    }
+    if st.mine.len() > 800 {
+        let cut = st.mine.len() - 800;
+        st.mine.drain(0..cut);
+    }
+    st.updated_at = chrono::Local::now().to_rfc3339();
+    let added = st.mine.len() - before;
+    save_style(&st)?;
+    Ok(serde_json::json!({ "ok": true, "added": added, "total": st.mine.len() }))
+}
+
+/// 手动粘贴一段自己写的文字，按句拆开当样本
+#[tauri::command]
+pub fn style_add_text(block: String) -> AppResult<Value> {
+    let mut st = load_style();
+    let before = st.mine.len();
+    for part in block.split(|c| c == '\n' || c == '。' || c == '！' || c == '？') {
+        let t = part.trim();
+        if t.chars().count() >= 4 && !st.mine.contains(&t.to_string()) {
+            st.mine.push(t.to_string());
+        }
+    }
+    if st.mine.len() > 800 {
+        let cut = st.mine.len() - 800;
+        st.mine.drain(0..cut);
+    }
+    st.updated_at = chrono::Local::now().to_rfc3339();
+    let added = st.mine.len() - before;
+    save_style(&st)?;
+    Ok(serde_json::json!({ "ok": true, "added": added, "total": st.mine.len() }))
 }
 
 /// 用收集到的样本生成「语言指纹」卡片

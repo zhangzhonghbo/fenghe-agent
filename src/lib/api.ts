@@ -50,8 +50,12 @@ export const api = {
       items: { name: string; filled: boolean; id?: string; size: number }[];
       stale: { id: string; title: string; expiresAt: string }[];
     }>("kb_profile_status"),
-  styleScanChat: () =>
-    call<{ ok: boolean; chatTitle: string; added: number; totalSamples: number; scannedChats: number }>("style_scan_chat"),
+  styleCandidates: () =>
+    call<{ ok: boolean; chatTitle: string; messages: { text: string; already: boolean }[]; totalSamples: number }>("style_candidates"),
+  styleAddSamples: (texts: string[]) =>
+    call<{ ok: boolean; added: number; total: number }>("style_add_samples", { texts }),
+  styleAddText: (block: string) =>
+    call<{ ok: boolean; added: number; total: number }>("style_add_text", { block }),
   styleBuild: () =>
     call<{ ok: boolean; profile: string; samples: number; avgLen: number }>("style_build"),
   styleStatus: () =>
