@@ -95,7 +95,15 @@ pub struct GreetConfig {
     /// 按标签的策略；为空则用默认
     #[serde(default)]
     pub policies: Vec<TagPolicy>,
+    /// 朋友圈每日提醒开关
+    #[serde(default)]
+    pub moments_enabled: bool,
+    /// 朋友圈提醒时间 HH:MM
+    #[serde(default = "default_moments_time")]
+    pub moments_time: String,
 }
+
+fn default_moments_time() -> String { "09:30".into() }
 
 fn default_time() -> String { "09:00".into() }
 fn default_days() -> i64 { 7 }
@@ -111,6 +119,8 @@ impl Default for GreetConfig {
             daily_max: default_max(),
             weekly_max: default_weekly(),
             policies: default_policies(),
+            moments_enabled: false,
+            moments_time: default_moments_time(),
         }
     }
 }
@@ -130,6 +140,9 @@ pub struct GreetData {
     /// 今天是否已经提醒过
     #[serde(default)]
     pub last_prompt_day: String,
+    /// 朋友圈今天是否已提醒
+    #[serde(default)]
+    pub last_moments_day: String,
 }
 
 pub struct GreetStore(pub Mutex<GreetData>);
@@ -875,6 +888,26 @@ pub fn spawn_reminder(app: tauri::AppHandle) {
                 };
                 let _ = enabled;
                 let _ = time;
+                // 朋友圈每日提醒
+                {
+                    let st3 = app.state::<GreetStore>();
+                    let (me, mt, day_ok) = {
+                        let d = st3.0.lock().unwrap();
+                        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                        let now_hm = chrono::Local::now().format("%H:%M").to_string();
+                        (d.config.moments_enabled, d.config.moments_time.clone(),
+                         d.last_moments_day != today && now_hm >= d.config.moments_time.clone())
+                    };
+                    let _ = (me, mt);
+                    if day_ok {
+                        let mut d = st3.0.lock().unwrap();
+                        d.last_moments_day = chrono::Local::now().format("%Y-%m-%d").to_string();
+                        let _ = save(&d);
+                        drop(d);
+                        let _ = tauri::Emitter::emit(&app, "moments-due", serde_json::json!({ "at": now() }));
+                    }
+                }
+
                 if should {
                     // 先落盘「今天已提醒」，避免每 30 秒重复弹
                     {

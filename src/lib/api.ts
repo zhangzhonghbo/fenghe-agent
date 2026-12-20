@@ -260,6 +260,11 @@ export const api = {
     call<{ ok: boolean; url: string; dataUrl: string }>("image_generate", {
       prompt, size: size ?? null,
     }),
+  imageSave: (args: { url?: string; dataUrl?: string; filename: string }) =>
+    call<{ ok: boolean; path: string; dir: string }>("image_save", {
+      url: args.url ?? null, dataUrl: args.dataUrl ?? null, filename: args.filename,
+    }),
+  revealFile: (path: string) => call<void>("reveal_file", { path }),
   momentsPlan: (days?: number) =>
     call<{ ok: boolean; items: { date: string; type: string; title: string; text: string }[] }>(
       "moments_plan", { days: days ?? 7 }),

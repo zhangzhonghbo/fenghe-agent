@@ -285,3 +285,75 @@ pub async fn image_generate(
         "dataUrl": format!("data:image/png;base64,{b64}"),
     }))
 }
+
+/// 把生成的配图保存到本地（朋友圈发图用）
+#[tauri::command]
+pub fn image_save(
+    url: Option<String>,
+    data_url: Option<String>,
+    filename: String,
+) -> AppResult<Value> {
+    use base64::Engine;
+
+    let dir = crate::paths::workspace_root(None).join("outputs/朋友圈配图");
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Message(format!("建目录失败: {e}")))?;
+
+    // 文件名净化
+    let safe: String = filename
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "-_年月日".contains(c) { c } else { '_' })
+        .take(60)
+        .collect();
+    let stem = if safe.trim_matches('_').is_empty() { "配图".to_string() } else { safe };
+    let mut path = dir.join(format!("{stem}.png"));
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem}_{n}.png"));
+        n += 1;
+        if n > 200 { break; }
+    }
+
+    if let Some(d) = data_url {
+        let b64 = d.split(',').nth(1).unwrap_or("");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| AppError::Message(format!("图片解码失败: {e}")))?;
+        std::fs::write(&path, bytes).map_err(|e| AppError::Message(format!("写文件失败: {e}")))?;
+    } else if let Some(u) = url {
+        if u.starts_with("http") {
+            let out = std::process::Command::new("curl")
+                .args(["-sSL", "--max-time", "60", "-o"])
+                .arg(&path)
+                .arg(&u)
+                .status()
+                .map_err(|e| AppError::Message(format!("下载失败: {e}")))?;
+            if !out.success() {
+                return Err(AppError::Message("下载图片失败".into()));
+            }
+        } else {
+            return Err(AppError::Message("没有可保存的图片".into()));
+        }
+    } else {
+        return Err(AppError::Message("没有可保存的图片".into()));
+    }
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "path": path.to_string_lossy(),
+        "dir": dir.to_string_lossy(),
+    }))
+}
+
+/// 在访达中显示文件
+#[tauri::command]
+pub fn reveal_file(path: String) -> AppResult<()> {
+    let p = std::path::PathBuf::from(&path);
+    if !p.exists() {
+        return Err(AppError::Message("文件不存在".into()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg("-R").arg(&p).status().ok();
+    }
+    Ok(())
+}

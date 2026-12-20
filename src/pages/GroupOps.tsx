@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle, Check, Copy, Loader2, MessageSquare, Send, Sparkles, Users,
   Calendar, RefreshCw,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { onEvent } from "../lib/events";
 import { useToast } from "../components/UI";
 
 /**
@@ -29,7 +30,10 @@ export default function GroupOps() {
 
   // 朋友圈
   const [moments, setMoments] = useState<Moment[]>([]);
+  const [momentsOn, setMomentsOn] = useState(false);
+  const [momentsTime, setMomentsTime] = useState("09:30");
   const [imgs, setImgs] = useState<Record<number, string>>({});
+  const [imgUrls, setImgUrls] = useState<Record<number, string>>({});
   const [imgBusy, setImgBusy] = useState<number>(-1);
 
   async function analyze() {
@@ -65,6 +69,40 @@ export default function GroupOps() {
     }
   }
 
+  // 载入朋友圈提醒设置 + 监听定时事件
+  useEffect(() => {
+    api.friendList().then((r) => {
+      const c = r.config as unknown as { momentsEnabled?: boolean; momentsTime?: string };
+      setMomentsOn(!!c.momentsEnabled);
+      if (c.momentsTime) setMomentsTime(c.momentsTime);
+    }).catch(() => {});
+    let un: (() => void) | null = null;
+    (async () => {
+      un = await onEvent("moments-due", () => {
+        setTab("moments");
+        toast("ok", "到点发朋友圈了：文案和配图准备好了吗？");
+        if (moments.length === 0) planMoments();
+      });
+    })();
+    return () => un?.();
+  }, []);
+
+  async function saveMomentsCfg(enabled: boolean, time: string) {
+    setMomentsOn(enabled);
+    setMomentsTime(time);
+    try {
+      const r = await api.friendList();
+      await api.greetConfigSave({
+        ...(r.config as unknown as Record<string, unknown>),
+        momentsEnabled: enabled,
+        momentsTime: time,
+      });
+      toast("ok", enabled ? `每天 ${time} 提醒你发朋友圈` : "已关闭朋友圈提醒");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function genImage(i: number, m: Moment) {
     setImgBusy(i);
     try {
@@ -72,6 +110,7 @@ export default function GroupOps() {
       const prompt = `温暖的生活摄影，${scene}。柔和自然光，真实质感，色调温暖，正能量，让中年老板看了会心一笑。画面干净，不要文字，不要水印，不要人脸特写。`;
       const r = await api.imageGenerate(prompt, "1024x1024");
       setImgs((x) => ({ ...x, [i]: r.dataUrl }));
+      setImgUrls((x) => ({ ...x, [i]: r.url }));
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally {
@@ -277,11 +316,51 @@ export default function GroupOps() {
                 </div>
               )}
 
+              {/* 每日提醒设置 */}
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2"
+                style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                <label className="flex items-center gap-1.5" style={{ fontSize: 12, color: "var(--text-dim)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={momentsOn}
+                    onChange={(e) => saveMomentsCfg(e.target.checked, momentsTime)}
+                    style={{ accentColor: "var(--accent)", width: 14, height: 14 }} />
+                  每天提醒我发朋友圈
+                </label>
+                <input type="time" value={momentsTime}
+                  onChange={(e) => saveMomentsCfg(momentsOn, e.target.value)}
+                  style={{ padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)" }} />
+                <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+                  到点会提醒，文案和配图提前备好，你复制粘贴就能发
+                </span>
+              </div>
+
               {moments.length > 0 && (
                 <div className="mb-2 flex items-center gap-2">
                   <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
                     共 {moments.length} 条，已配图 {Object.keys(imgs).length} 张
                   </span>
+                  {Object.keys(imgs).length > 0 && (
+                    <button onClick={async () => {
+                      let n = 0;
+                      for (const key of Object.keys(imgs)) {
+                        const i = Number(key);
+                        const m = moments[i];
+                        if (!m) continue;
+                        try {
+                          await api.imageSave({
+                            url: imgUrls[i] || undefined,
+                            dataUrl: imgUrls[i] ? undefined : imgs[i],
+                            filename: `${m.date}_${m.title || m.type}`,
+                          });
+                          n++;
+                        } catch { /* 单张失败跳过 */ }
+                      }
+                      toast("ok", `已保存 ${n} 张到「朋友圈配图」文件夹`);
+                    }}
+                      className="flex items-center gap-1.5 rounded-lg"
+                      style={{ padding: "5px 12px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                      全部保存
+                    </button>
+                  )}
                   <button onClick={genAllImages} disabled={imgBusy >= 0}
                     className="ml-auto flex items-center gap-1.5 rounded-lg"
                     style={{ padding: "5px 12px", fontSize: 11.5, background: "var(--violet)", color: "#fff", opacity: imgBusy >= 0 ? 0.6 : 1 }}>
@@ -319,10 +398,22 @@ export default function GroupOps() {
                               style={{ padding: "4px 10px", fontSize: 11, background: "rgba(0,0,0,.55)", color: "#fff" }}>
                               换一张
                             </button>
-                            <button onClick={() => { const a = document.createElement("a"); a.href = imgs[i]; a.download = `${m.date}_${m.title}.png`; a.click(); }}
+                            <button onClick={async () => {
+                              try {
+                                const r = await api.imageSave({
+                                  url: imgUrls[i] || undefined,
+                                  dataUrl: imgUrls[i] ? undefined : imgs[i],
+                                  filename: `${m.date}_${m.title || m.type}`,
+                                });
+                                toast("ok", `已保存到：${r.path}`);
+                                await api.revealFile(r.path).catch(() => {});
+                              } catch (e) {
+                                toast("error", e instanceof Error ? e.message : String(e));
+                              }
+                            }}
                               className="rounded"
                               style={{ padding: "4px 10px", fontSize: 11, background: "rgba(0,0,0,.55)", color: "#fff" }}>
-                              下载
+                              保存
                             </button>
                           </div>
                         </div>
