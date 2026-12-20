@@ -138,6 +138,13 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
             共 {items.length} 项
             {items.length > shownItems.length && `，已显示 ${shownItems.length}`}
           </span>
+          {items.length > shownItems.length && (
+            <button onClick={() => setExpand(items.length)}
+              className="ml-auto rounded"
+              style={{ padding: "2px 9px", fontSize: 10.5, color: "var(--accent)", border: "1px solid var(--accent-line)", background: "var(--accent-soft)" }}>
+              展开全部 {items.length}
+            </button>
+          )}
         </div>
         <div className="flex flex-col gap-2">
           {shownItems.map((it) => {

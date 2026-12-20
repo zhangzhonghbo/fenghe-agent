@@ -1065,10 +1065,19 @@ pub async fn friend_diagnose(
         let mut d = st.0.lock().unwrap();
         for item in &parsed {
             let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
-            let stage = item.get("stage").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let raw = item.get("stage").and_then(|x| x.as_str()).unwrap_or("").trim();
+            // 模型偶尔返回不合法值（friend/client/vip），统一映射，避免污染阶段
+            let stage = match raw {
+                "stranger" | "known" | "trust" | "intent" | "deal" | "repurchase" => raw.to_string(),
+                "friend" | "acquaintance" => "known".to_string(),
+                "client" | "customer" => "trust".to_string(),
+                "vip" => "deal".to_string(),
+                "new" | "unknown" | "lead" => "stranger".to_string(),
+                _ => String::new(),
+            };
             if name.is_empty() || stage.is_empty() { continue; }
             if let Some(f) = d.friends.iter_mut().find(|x| x.name == name) {
-                f.stage = stage.to_string();
+                f.stage = stage.clone();
                 updated += 1;
             }
         }
