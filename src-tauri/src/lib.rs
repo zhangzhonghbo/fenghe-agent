@@ -319,6 +319,7 @@ pub fn run() {
             greet::friend_classify,
             greet::friend_import_classified,
             greet::friend_by_category,
+            greet::friend_import_raw,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

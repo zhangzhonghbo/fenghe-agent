@@ -245,6 +245,8 @@ export const api = {
     call<{ ok: boolean; contacts: { name: string }[] }>("wx_contacts_scroll", { notches: notches ?? 6 }),
   wxContactsExtractAll: () =>
     call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
+  friendImportRaw: (names: string[]) =>
+    call<{ ok: boolean; added: number; total: number }>("friend_import_raw", { names }),
   friendClassify: (names: string[]) =>
     call<{ ok: boolean; items: { name: string; category: string; industry: string; honorific: string; relation: string; note: string }[] }>(
       "friend_classify", { names }),

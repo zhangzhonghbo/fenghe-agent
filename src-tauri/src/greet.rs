@@ -732,6 +732,35 @@ pub fn friend_import_classified(
     Ok(serde_json::json!({ "ok": true, "added": added, "updated": updated, "total": d.friends.len() }))
 }
 
+/// 提取后直接入库（标签=未分类），保证不丢；随后 AI 分类会更新标签
+#[tauri::command]
+pub fn friend_import_raw(
+    store: tauri::State<'_, GreetStore>,
+    names: Vec<String>,
+) -> AppResult<Value> {
+    let mut d = store.0.lock().unwrap();
+    let mut added = 0;
+    for n in names {
+        let name = n.trim().to_string();
+        if name.is_empty() { continue; }
+        if d.friends.iter().any(|x| x.name == name) { continue; }
+        d.friends.push(Friend {
+            id: format!("fr-{}", uuid::Uuid::new_v4().simple()),
+            honorific: infer_honorific(&name).unwrap_or_default(),
+            name,
+            tags: vec!["未分类".into()],
+            note: String::new(),
+            last_greet_at: String::new(),
+            tone_group: default_group(),
+            enabled: true,
+            created_at: now(),
+        });
+        added += 1;
+    }
+    save(&d)?;
+    Ok(serde_json::json!({ "ok": true, "added": added, "total": d.friends.len() }))
+}
+
 /// 按类别筛选朋友（供界面分组）
 #[tauri::command]
 pub fn friend_by_category(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
