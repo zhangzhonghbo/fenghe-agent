@@ -319,16 +319,31 @@ pub async fn wx_contacts_extract_all(
         run_bridge2(&a, "axclick", serde_json::json!({ "title": "通讯录" }), 20)?;
         std::thread::sleep(std::time::Duration::from_millis(900));
 
+        // 关键：先滚回顶部。否则列表若停在中间/底部，只能读到下面那一段，
+        // 几轮就"到底"停止，看起来像提取不全。
+        emit("info", "正在回到通讯录顶部…", serde_json::json!({ "count": 0 }));
+        for _ in 0..14 {
+            let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": -25 }), 20);
+            std::thread::sleep(std::time::Duration::from_millis(130));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+
         let mut all: Vec<String> = Vec::new();
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut idle_rounds = 0;
 
-        for round in 0..150 {
-            let r = run_bridge2(&a, "contacts", serde_json::json!({}), 20);
-            let names: Vec<String> = r.ok()
-                .and_then(|v| v.get("contacts").and_then(|c| c.as_array()).cloned())
-                .map(|arr| arr.iter().filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
-                .unwrap_or_default();
+        for round in 0..220 {
+            // 读一次；若为空（界面刷新中）重试，避免误判到底
+            let mut names: Vec<String> = Vec::new();
+            for attempt in 0..3 {
+                let r = run_bridge2(&a, "contacts", serde_json::json!({}), 20);
+                names = r.ok()
+                    .and_then(|v| v.get("contacts").and_then(|c| c.as_array()).cloned())
+                    .map(|arr| arr.iter().filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
+                    .unwrap_or_default();
+                if !names.is_empty() { break; }
+                if attempt < 2 { std::thread::sleep(std::time::Duration::from_millis(220)); }
+            }
 
             let mut added = 0;
             for n in names {
@@ -347,8 +362,8 @@ pub async fn wx_contacts_extract_all(
                 idle_rounds = 0;
             }
 
-            let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": 6 }), 20);
-            std::thread::sleep(std::time::Duration::from_millis(260));
+            let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": 8 }), 20);
+            std::thread::sleep(std::time::Duration::from_millis(320));
             let _ = round;
         }
 
