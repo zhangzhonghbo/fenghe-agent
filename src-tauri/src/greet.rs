@@ -26,6 +26,9 @@ pub struct Friend {
     /// 上次问候时间（RFC3339，空=从未）
     #[serde(default)]
     pub last_greet_at: String,
+    /// 客户阶段：stranger/known/trust/intent/deal/repurchase（空=未诊断）
+    #[serde(default)]
+    pub stage: String,
     /// 语气体裁：elder（长辈）/ peer（平辈）/ female（女性朋友）/ formal（正式客户）/ friend（普通朋友）
     #[serde(default = "default_group")]
     pub tone_group: String,
@@ -38,6 +41,38 @@ pub struct Friend {
 
 fn default_true() -> bool { true }
 fn default_group() -> String { "friend".into() }
+
+/// 每个标签的问候策略
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagPolicy {
+    pub tag: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 多少天没联系就提醒
+    #[serde(default = "default_days")]
+    pub interval_days: i64,
+    /// 每天最多提醒几人
+    #[serde(default = "default_max")]
+    pub daily_max: usize,
+    /// 默认语气
+    #[serde(default = "default_group")]
+    pub tone_group: String,
+}
+
+/// 默认策略：客户 7 天/3 人，朋友 14 天/2 人，家人 7 天/2 人，同行 30 天/1 人；
+/// 服务商/其他/未分类 默认不问候，避免打扰。
+pub fn default_policies() -> Vec<TagPolicy> {
+    vec![
+        TagPolicy { tag: "客户".into(), enabled: true, interval_days: 7, daily_max: 3, tone_group: "formal".into() },
+        TagPolicy { tag: "朋友".into(), enabled: true, interval_days: 14, daily_max: 2, tone_group: "friend".into() },
+        TagPolicy { tag: "家人".into(), enabled: true, interval_days: 7, daily_max: 2, tone_group: "elder".into() },
+        TagPolicy { tag: "同行".into(), enabled: true, interval_days: 30, daily_max: 1, tone_group: "peer".into() },
+        TagPolicy { tag: "服务商".into(), enabled: false, interval_days: 30, daily_max: 0, tone_group: "formal".into() },
+        TagPolicy { tag: "其他".into(), enabled: false, interval_days: 30, daily_max: 0, tone_group: "friend".into() },
+        TagPolicy { tag: "未分类".into(), enabled: false, interval_days: 30, daily_max: 0, tone_group: "friend".into() },
+    ]
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +92,9 @@ pub struct GreetConfig {
     /// 一周最多提醒几次（防止打扰）
     #[serde(default = "default_weekly")]
     pub weekly_max: usize,
+    /// 按标签的策略；为空则用默认
+    #[serde(default)]
+    pub policies: Vec<TagPolicy>,
 }
 
 fn default_time() -> String { "09:00".into() }
@@ -66,7 +104,14 @@ fn default_weekly() -> usize { 3 }
 
 impl Default for GreetConfig {
     fn default() -> Self {
-        Self { enabled: true, time: default_time(), interval_days: default_days(), daily_max: default_max(), weekly_max: default_weekly() }
+        Self {
+            enabled: true,
+            time: default_time(),
+            interval_days: default_days(),
+            daily_max: default_max(),
+            weekly_max: default_weekly(),
+            policies: default_policies(),
+        }
     }
 }
 
@@ -105,6 +150,7 @@ fn load() -> GreetData {
         .and_then(|t| serde_json::from_str::<GreetData>(&t).ok())
         .map(|mut d| {
             if d.config.time.is_empty() { d.config = GreetConfig::default(); }
+            if d.config.policies.is_empty() { d.config.policies = default_policies(); }
             d
         })
         .unwrap_or_else(|| GreetData { config: GreetConfig::default(), ..Default::default() })
@@ -312,6 +358,7 @@ pub fn friend_import(
             tags: vec!["朋友".into()],
             note: String::new(),
             last_greet_at: String::new(),
+            stage: String::new(),
             tone_group: default_group(),
             enabled: true,
             created_at: now(),
@@ -333,33 +380,61 @@ pub fn greet_config_save(
     Ok(serde_json::json!({ "ok": true, "config": d.config }))
 }
 
-/// 今天该问候谁（超过 N 天没联系的人）
+/// 今天该问候谁（按标签策略：每个标签各自的间隔与每日上限）
 #[tauri::command]
 pub fn greet_pending(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
     let d = store.0.lock().unwrap();
     let cfg = &d.config;
-    let mut due: Vec<Value> = d
-        .friends
-        .iter()
-        .filter(|f| f.enabled)
-        .filter(|f| days_since(&f.last_greet_at) >= cfg.interval_days)
-        .map(|f| {
-            let days = days_since(&f.last_greet_at);
-            serde_json::json!({
+    let policies = if cfg.policies.is_empty() { default_policies() } else { cfg.policies.clone() };
+
+    let mut due: Vec<Value> = Vec::new();
+    let mut total_due = 0usize;
+
+    for pol in &policies {
+        if !pol.enabled || pol.daily_max == 0 { continue; }
+        // 该标签下所有到期的
+        let mut bucket: Vec<(i64, &Friend)> = d
+            .friends
+            .iter()
+            .filter(|f| f.enabled)
+            .filter(|f| {
+                let t = f.tags.first().cloned().unwrap_or_else(|| "未分类".into());
+                t == pol.tag
+            })
+            .filter_map(|f| {
+                let days = days_since(&f.last_greet_at);
+                if days >= pol.interval_days { Some((days, f)) } else { None }
+            })
+            .collect();
+
+        total_due += bucket.len();
+        // 从未问候的优先，其次按天数降序
+        bucket.sort_by(|a, b| {
+            let an = a.1.last_greet_at.trim().is_empty();
+            let bn = b.1.last_greet_at.trim().is_empty();
+            bn.cmp(&an).then(b.0.cmp(&a.0))
+        });
+        bucket.truncate(pol.daily_max);
+
+        for (days, f) in bucket {
+            let honorific = if f.honorific.trim().is_empty() {
+                infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
+            } else { f.honorific.clone() };
+            due.push(serde_json::json!({
                 "id": f.id,
                 "name": f.name,
-                "honorific": if f.honorific.is_empty() {
-                    infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
-                } else { f.honorific.clone() },
+                "honorific": honorific,
                 "note": f.note,
                 "tags": f.tags,
+                "tag": pol.tag,
+                "toneGroup": if f.tone_group.is_empty() { pol.tone_group.clone() } else { f.tone_group.clone() },
                 "daysSince": if days > 9000 { -1 } else { days },
                 "neverGreeted": f.last_greet_at.trim().is_empty(),
-            })
-        })
-        .collect();
+            }));
+        }
+    }
 
-    // 从未问候的排前面，其次按天数降序
+    // 排序：从未问候优先，然后按天数降序
     due.sort_by(|a, b| {
         let an = a["neverGreeted"].as_bool().unwrap_or(false);
         let bn = b["neverGreeted"].as_bool().unwrap_or(false);
@@ -367,15 +442,15 @@ pub fn greet_pending(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
             b["daysSince"].as_i64().unwrap_or(0).cmp(&a["daysSince"].as_i64().unwrap_or(0)),
         )
     });
-    due.truncate(cfg.daily_max);
 
     Ok(serde_json::json!({
         "ok": true,
         "pending": due,
-        "totalDue": d.friends.iter().filter(|f| f.enabled && days_since(&f.last_greet_at) >= cfg.interval_days).count(),
+        "totalDue": total_due,
         "promptedToday": d.last_prompt_day == chrono::Local::now().format("%Y-%m-%d").to_string(),
         "weekCount": if d.week_key == week_key() { d.week_count } else { 0 },
         "weeklyMax": cfg.weekly_max,
+        "policies": policies,
     }))
 }
 
@@ -721,6 +796,7 @@ pub fn friend_import_classified(
                 tags,
                 note: note_final,
                 last_greet_at: String::new(),
+                stage: String::new(),
                 tone_group: relation,
                 enabled: true,
                 created_at: now(),
@@ -751,6 +827,7 @@ pub fn friend_import_raw(
             tags: vec!["未分类".into()],
             note: String::new(),
             last_greet_at: String::new(),
+            stage: String::new(),
             tone_group: default_group(),
             enabled: true,
             created_at: now(),
@@ -839,4 +916,192 @@ mod tests {
         let today = chrono::Local::now().to_rfc3339();
         assert_eq!(days_since(&today), 0);
     }
+}
+
+// ==================== P2：客户阶段诊断 + 今日作战清单 ====================
+
+/// 阶段中文名
+pub fn stage_label(s: &str) -> &'static str {
+    match s {
+        "stranger" => "陌生",
+        "known" => "认识",
+        "trust" => "信任",
+        "intent" => "意向",
+        "deal" => "成交",
+        "repurchase" => "复购",
+        _ => "未诊断",
+    }
+}
+
+/// AI 诊断客户阶段（批量）
+#[tauri::command]
+pub async fn friend_diagnose(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    let targets: Vec<(String, String, String, String)> = {
+        let st = app.state::<GreetStore>();
+        let d = st.0.lock().unwrap();
+        d.friends
+            .iter()
+            .filter(|f| ids.is_empty() || ids.contains(&f.id))
+            .map(|f| (f.id.clone(), f.name.clone(), f.tags.first().cloned().unwrap_or_default(), f.note.clone()))
+            .take(60)
+            .collect()
+    };
+    if targets.is_empty() {
+        return Err(AppError::Message("没有可诊断的联系人".into()));
+    }
+
+    let list = targets
+        .iter()
+        .map(|(_, n, t, note)| format!("- {n}｜标签:{t}｜备注:{}", if note.is_empty() { "无" } else { note }))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let system = "你是销售流程诊断师。根据联系人的名字、标签、备注，判断他在销售漏斗的哪个阶段。\n\
+        阶段定义：\n\
+        - stranger 陌生：只是加上了，没聊过\n\
+        - known 认识：聊过几次，知道彼此做什么\n\
+        - trust 信任：有过具体交流，对方认可你的专业\n\
+        - intent 意向：问过价格、服务细节，或表达过想合作\n\
+        - deal 成交：已经付过费/合作过\n\
+        - repurchase 复购：合作过多次或在续费\n\n\
+        只输出 JSON 数组，顺序与输入一致：\n\
+        [{\"name\":\"...\",\"stage\":\"known\",\"reason\":\"一句话依据（20字内）\",\"next\":\"下一步具体动作（20字内），例如 约10分钟电话聊具体场景\"}]";
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(&settings, &[
+        crate::llm::LlmMessage::system(system.to_string()),
+        crate::llm::LlmMessage::user(format!("待诊断的联系人：\n{list}")),
+    ], None).await?;
+
+    let raw = outcome.content;
+    let arr = {
+        let t = raw.trim();
+        if let (Some(a), Some(b)) = (t.find('['), t.rfind(']')) { &t[a..=b] } else { t }
+    };
+    let parsed: Vec<Value> = serde_json::from_str(arr).unwrap_or_default();
+
+    // 写回 stage
+    let mut updated = 0;
+    {
+        let st = app.state::<GreetStore>();
+        let mut d = st.0.lock().unwrap();
+        for item in &parsed {
+            let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let stage = item.get("stage").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if name.is_empty() || stage.is_empty() { continue; }
+            if let Some(f) = d.friends.iter_mut().find(|x| x.name == name) {
+                f.stage = stage.to_string();
+                updated += 1;
+            }
+        }
+        let _ = save(&d);
+    }
+
+    let items: Vec<Value> = parsed.iter().map(|it| {
+        let stage = it.get("stage").and_then(|x| x.as_str()).unwrap_or("");
+        serde_json::json!({
+            "name": it.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+            "stage": stage,
+            "stageLabel": stage_label(stage),
+            "reason": it.get("reason").and_then(|x| x.as_str()).unwrap_or(""),
+            "next": it.get("next").and_then(|x| x.as_str()).unwrap_or(""),
+        })
+    }).collect();
+
+    Ok(serde_json::json!({ "ok": true, "updated": updated, "items": items }))
+}
+
+/// 今日作战清单：把「该跟进」和「该推进」汇总成一张待办
+#[tauri::command]
+pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
+    let d = store.0.lock().unwrap();
+    let cfg = &d.config;
+    let policies = if cfg.policies.is_empty() { default_policies() } else { cfg.policies.clone() };
+
+    let mut follow: Vec<Value> = Vec::new();
+    let mut convert: Vec<Value> = Vec::new();
+    let mut total_due = 0usize;
+
+    for pol in &policies {
+        if !pol.enabled || pol.daily_max == 0 { continue; }
+        let mut bucket: Vec<(i64, &Friend)> = d.friends.iter()
+            .filter(|f| f.enabled)
+            .filter(|f| f.tags.first().cloned().unwrap_or_else(|| "未分类".into()) == pol.tag)
+            .filter_map(|f| {
+                let days = days_since(&f.last_greet_at);
+                if days >= pol.interval_days { Some((days, f)) } else { None }
+            })
+            .collect();
+        total_due += bucket.len();
+        bucket.sort_by(|a, b| {
+            let an = a.1.last_greet_at.trim().is_empty();
+            let bn = b.1.last_greet_at.trim().is_empty();
+            bn.cmp(&an).then(b.0.cmp(&a.0))
+        });
+        bucket.truncate(pol.daily_max);
+        for (days, f) in bucket {
+            let honorific = if f.honorific.trim().is_empty() {
+                infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
+            } else { f.honorific.clone() };
+            follow.push(serde_json::json!({
+                "kind": "follow",
+                "friendId": f.id,
+                "name": f.name,
+                "honorific": honorific,
+                "tag": pol.tag,
+                "reason": if f.last_greet_at.trim().is_empty() {
+                    "还没联系过".to_string()
+                } else if days > 9000 { "很久没联系".to_string() } else { format!("{days} 天没联系") },
+                "daysSince": if days > 9000 { -1 } else { days },
+            }));
+        }
+    }
+
+    // 转化：意向阶段的人，每人给一条推进建议
+    for f in d.friends.iter().filter(|f| f.stage == "intent").take(5) {
+        let honorific = if f.honorific.trim().is_empty() {
+            infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
+        } else { f.honorific.clone() };
+        let ds = { let x = days_since(&f.last_greet_at); if x > 9000 { -1i64 } else { x } };
+        convert.push(serde_json::json!({
+            "kind": "convert",
+            "friendId": f.id,
+            "name": f.name,
+            "honorific": honorific,
+            "tag": f.tags.first().cloned().unwrap_or_default(),
+            "reason": if f.note.is_empty() { "已表达意向".to_string() } else { f.note.clone() },
+            "daysSince": ds,
+        }));
+    }
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "follow": follow,
+        "convert": convert,
+        "acquire": [],
+        "totalDue": total_due,
+    }))
+}
+
+/// 设置某个联系人的阶段
+#[tauri::command]
+pub fn friend_set_stage(
+    store: tauri::State<'_, GreetStore>,
+    id: String,
+    stage: String,
+) -> AppResult<Value> {
+    let mut d = store.0.lock().unwrap();
+    if let Some(f) = d.friends.iter_mut().find(|x| x.id == id) {
+        f.stage = stage;
+    } else {
+        return Err(AppError::Message("找不到该联系人".into()));
+    }
+    save(&d)?;
+    Ok(serde_json::json!({ "ok": true }))
 }

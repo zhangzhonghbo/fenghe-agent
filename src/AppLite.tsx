@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  BookOpen, Calendar, MessageSquare, Settings as SettingsIcon, Sparkles, Info, ChevronRight, Users,
+  BookOpen, Calendar, MessageSquare, Settings as SettingsIcon, Sparkles, Info, ChevronRight, Users, ClipboardCheck, Megaphone,
 } from "lucide-react";
 import { api } from "./lib/api";
 import { AppProvider, useApp } from "./lib/store";
@@ -8,6 +8,8 @@ import { ToastProvider } from "./components/UI";
 import WeChatReplyPage from "./pages/WeChatReply";
 import GreetPage from "./pages/Greet";
 import ContactsPage from "./pages/Contacts";
+import WarRoomPage from "./pages/WarRoom";
+import GroupOpsPage from "./pages/GroupOps";
 import KnowledgePage from "./pages/Knowledge";
 import TalkSettingsPage from "./pages/TalkSettings";
 import SettingsPage from "./pages/Settings";
@@ -23,12 +25,14 @@ import AboutPage from "./pages/About";
  *   设置     → 模型 + 授权
  */
 
-type Route = "chat" | "greet" | "contacts" | "kb" | "talk" | "settings" | "about";
+type Route = "chat" | "warroom" | "greet" | "contacts" | "groupops" | "kb" | "talk" | "settings" | "about";
 
 const NAV: { key: Route; label: string; icon: React.ReactNode; desc: string }[] = [
+  { key: "warroom", label: "作战台", icon: <ClipboardCheck size={16} />, desc: "今天该做什么，勾选后批量处理" },
   { key: "chat", label: "微信回复", icon: <MessageSquare size={16} />, desc: "读对话、AI 起草、点发送" },
   { key: "greet", label: "每日问候", icon: <Calendar size={16} />, desc: "提醒你该问候谁，一键生成问候语" },
   { key: "contacts", label: "通讯录", icon: <Users size={16} />, desc: "从微信提取联系人，AI 自动分类打标签" },
+  { key: "groupops", label: "群运营", icon: <Megaphone size={16} />, desc: "群里找机会、AI 拟发言、朋友圈排期" },
   { key: "kb", label: "知识库", icon: <BookOpen size={16} />, desc: "产品资料、价格口径、常见问题" },
   { key: "talk", label: "话术设置", icon: <Sparkles size={16} />, desc: "岗位策略 + 客户异议库" },
   { key: "settings", label: "设置", icon: <SettingsIcon size={16} />, desc: "模型、授权" },
@@ -114,9 +118,11 @@ function Shell() {
 
           {/* 主内容 */}
           <main className="flex-1 min-w-0 overflow-hidden">
+            {route === "warroom" && <WarRoomPage />}
             {route === "chat" && <WeChatReplyPage />}
             {route === "greet" && <GreetPage />}
             {route === "contacts" && <ContactsPage />}
+            {route === "groupops" && <GroupOpsPage />}
             {route === "kb" && <KnowledgePage />}
             {route === "talk" && <TalkSettingsPage />}
             {route === "settings" && <SettingsPage liteMode />}

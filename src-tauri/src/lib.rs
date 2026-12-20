@@ -16,6 +16,7 @@ mod objection;
 mod content;
 mod creatorhub;
 mod greet;
+mod group;
 mod handdrawn;
 mod devenv;
 mod error;
@@ -320,6 +321,12 @@ pub fn run() {
             greet::friend_import_classified,
             greet::friend_by_category,
             greet::friend_import_raw,
+            greet::friend_diagnose,
+            greet::daily_plan,
+            greet::friend_set_stage,
+            group::group_analyze,
+            group::group_post,
+            group::moments_plan,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

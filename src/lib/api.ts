@@ -222,7 +222,11 @@ export const api = {
     call<{
       ok: boolean;
       friends: { id: string; name: string; honorific: string; tags: string[]; note: string; lastGreetAt: string; enabled: boolean }[];
-      config: { enabled: boolean; time: string; intervalDays: number; dailyMax: number; weeklyMax: number };
+      config: {
+        enabled: boolean; time: string; intervalDays: number;
+        dailyMax: number; weeklyMax: number;
+        policies?: { tag: string; enabled: boolean; intervalDays: number; dailyMax: number; toneGroup: string }[];
+      };
     }>("friend_list"),
   friendSave: (friend: Record<string, unknown>) => call<{ ok: boolean }>("friend_save", { friend }),
   friendDelete: (id: string) => call<{ ok: boolean }>("friend_delete", { id }),
@@ -245,6 +249,29 @@ export const api = {
     call<{ ok: boolean; contacts: { name: string }[] }>("wx_contacts_scroll", { notches: notches ?? 6 }),
   wxContactsExtractAll: () =>
     call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
+  groupAnalyze: () =>
+    call<{
+      ok: boolean; chatTitle: string; messageCount: number;
+      opportunities: { quote: string; why: string; reply: string; strength: number }[];
+      suggestedPost: string;
+    }>("group_analyze"),
+  groupPost: (text: string) => call<{ ok: boolean; chatTitle: string; message: string }>("group_post", { text }),
+  momentsPlan: (days?: number) =>
+    call<{ ok: boolean; items: { date: string; type: string; title: string; text: string }[] }>(
+      "moments_plan", { days: days ?? 7 }),
+  dailyPlan: () =>
+    call<{
+      ok: boolean;
+      follow: unknown[];
+      convert: unknown[];
+      acquire: unknown[];
+      totalDue: number;
+    }>("daily_plan"),
+  friendDiagnose: (ids: string[]) =>
+    call<{ ok: boolean; updated: number; items: { name: string; stage: string; stageLabel: string; reason: string; next: string }[] }>(
+      "friend_diagnose", { ids }),
+  friendSetStage: (id: string, stage: string) =>
+    call<{ ok: boolean }>("friend_set_stage", { id, stage }),
   friendImportRaw: (names: string[]) =>
     call<{ ok: boolean; added: number; total: number }>("friend_import_raw", { names }),
   friendClassify: (names: string[]) =>

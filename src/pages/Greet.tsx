@@ -26,10 +26,14 @@ const TONE_GROUPS: { key: string; label: string; hint: string }[] = [
   { key: "female", label: "女性朋友", hint: "温和有分寸" },
   { key: "formal", label: "正式客户", hint: "用您、稳" },
 ];
-type Cfg = { enabled: boolean; time: string; intervalDays: number; dailyMax: number; weeklyMax: number };
+type Policy = { tag: string; enabled: boolean; intervalDays: number; dailyMax: number; toneGroup: string };
+type Cfg = {
+  enabled: boolean; time: string; intervalDays: number;
+  dailyMax: number; weeklyMax: number; policies: Policy[];
+};
 type Pending = {
   id: string; name: string; honorific: string; note: string;
-  daysSince: number; neverGreeted: boolean;
+  daysSince: number; neverGreeted: boolean; tag?: string; toneGroup?: string;
 };
 
 const STYLE_LABEL: Record<string, string> = {
@@ -42,7 +46,7 @@ export default function Greet() {
   const [pending, setPending] = useState<Pending[]>([]);
   const [meta, setMeta] = useState({ totalDue: 0, weekCount: 0, weeklyMax: 3, promptedToday: false });
   const [friends, setFriends] = useState<Friend[]>([]);
-  const [cfg, setCfg] = useState<Cfg>({ enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3 });
+  const [cfg, setCfg] = useState<Cfg>({ enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3, policies: [] });
   const [busy, setBusy] = useState("");
   const [greets, setGreets] = useState<Record<string, { tone: string; text: string }[]>>({});
   const [done, setDone] = useState<Record<string, boolean>>({});
@@ -65,7 +69,7 @@ export default function Greet() {
         promptedToday: p.promptedToday ?? false,
       });
       setFriends(f.friends ?? []);
-      if (f.config) setCfg(f.config);
+      if (f.config) setCfg({ ...f.config, policies: f.config.policies ?? [] });
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     }
@@ -344,6 +348,9 @@ export default function Greet() {
                             {f.honorific || f.name}
                           </div>
                           <div style={{ fontSize: 11, color: "var(--faint)" }}>
+                            {f.tag && (
+                              <span style={{ color: "var(--accent)", marginRight: 4 }}>[{f.tag}]</span>
+                            )}
                             {f.name !== (f.honorific || f.name) && `${f.name} · `}
                             {f.neverGreeted ? "还没问候过" : `${f.daysSince} 天没联系`}
                             {f.note && ` · ${f.note}`}
@@ -512,6 +519,55 @@ export default function Greet() {
                 <NumInput value={cfg.weeklyMax} min={1} max={7} unit="次"
                   onChange={(v) => saveCfg({ ...cfg, weeklyMax: v })} />
               </Row>
+
+              {/* 按标签的策略 */}
+              <div className="mt-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>按标签设置</span>
+                  <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                    不同标签用不同节奏，减少每天的打扰
+                  </span>
+                </div>
+                <div className="rounded-lg overflow-hidden" style={{ border: "1px solid var(--line)" }}>
+                  <div className="flex items-center px-3 py-1.5" style={{ background: "var(--surface-2)", fontSize: 10.5, color: "var(--faint)" }}>
+                    <span style={{ width: 66 }}>标签</span>
+                    <span style={{ width: 52 }}>问候</span>
+                    <span style={{ flex: 1 }}>间隔</span>
+                    <span style={{ flex: 1 }}>每天上限</span>
+                  </div>
+                  {(cfg.policies ?? []).map((pol, i) => (
+                    <div key={pol.tag} className="flex items-center px-3 py-1.5"
+                      style={{ borderTop: "1px solid var(--line)", background: pol.enabled ? "transparent" : "var(--surface-2)" }}>
+                      <span style={{ width: 66, fontSize: 12, color: "var(--text)", fontWeight: 600 }}>{pol.tag}</span>
+                      <span style={{ width: 52 }}>
+                        <input type="checkbox" checked={pol.enabled}
+                          onChange={(e) => {
+                            const ps = cfg.policies.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x);
+                            saveCfg({ ...cfg, policies: ps });
+                          }}
+                          style={{ accentColor: "var(--accent)", width: 14, height: 14 }} />
+                      </span>
+                      <span style={{ flex: 1 }}>
+                        <NumInput value={pol.intervalDays} min={1} max={365} unit="天"
+                          onChange={(v) => {
+                            const ps = cfg.policies.map((x, j) => j === i ? { ...x, intervalDays: v } : x);
+                            saveCfg({ ...cfg, policies: ps });
+                          }} />
+                      </span>
+                      <span style={{ flex: 1 }}>
+                        <NumInput value={pol.dailyMax} min={0} max={10} unit="人"
+                          onChange={(v) => {
+                            const ps = cfg.policies.map((x, j) => j === i ? { ...x, dailyMax: v } : x);
+                            saveCfg({ ...cfg, policies: ps });
+                          }} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 6, lineHeight: 1.7 }}>
+                  提示：把「问候」勾掉表示这个标签的人不提醒。默认服务商/其他/未分类不提醒，避免打扰。
+                </p>
+              </div>
 
               <div className="mt-4 flex items-start gap-2 rounded-lg px-3 py-2"
                 style={{ background: "rgba(217,138,0,.06)", border: "1px solid rgba(217,138,0,.2)" }}>
