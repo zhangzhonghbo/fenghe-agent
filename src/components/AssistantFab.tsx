@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, MessageCircle, Send, Sparkles, X } from "lucide-react";
 import { api } from "../lib/api";
+import { onEvent } from "../lib/events";
 
 /**
  * 浮动 AI 助手：右下角小气泡，任何页面都能点开问
@@ -29,6 +30,23 @@ export default function AssistantFab() {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [msgs, busy]);
 
+  // 视频后台任务通知
+  useEffect(() => {
+    let un: (() => void) | null = null;
+    (async () => {
+      un = await onEvent<{ level: string; message: string }>("video-progress", (p) => {
+        if (!p) return;
+        setOpen(true);
+        if (p.level === "done") {
+          setMsgs((m) => [...m, { role: "assistant", content: "视频生成好了：", video: p.message }]);
+        } else {
+          setMsgs((m) => [...m, { role: "assistant", content: p.message }]);
+        }
+      });
+    })();
+    return () => un?.();
+  }, []);
+
   async function ask(text?: string) {
     const q = (text ?? input).trim();
     if (!q || busy) return;
@@ -41,8 +59,8 @@ export default function AssistantFab() {
         const r = await api.imageGenerate(q, "1024x1024");
         setMsgs([...next, { role: "assistant", content: "画好了：", image: r.dataUrl }]);
       } else if (mode === "video") {
-        const r = await api.videoGenerate(q, 5, "9:16");
-        setMsgs([...next, { role: "assistant", content: `视频生成好了（${r.sizeMb}MB）：`, video: r.path }]);
+        const r = await api.videoWatchStart(q, 5, "9:16");
+        setMsgs([...next, { role: "assistant", content: `${r.message}\n\n队列空了会自动生成，好了我通知你。` }]);
       } else {
         const r = await api.assistantAsk(q, msgs.slice(-8).map(({ role, content }) => ({ role, content })));
         setMsgs([...next, { role: "assistant", content: r.answer }]);

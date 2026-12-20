@@ -379,10 +379,17 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
                         {m.type}
                       </span>
                       <span style={{ fontSize: 11, color: "var(--muted)" }}>{m.title}</span>
-                      <button onClick={() => { navigator.clipboard.writeText(m.text); toast("ok", "已复制"); }}
+                      <button onClick={async () => {
+                        try {
+                          const r = await api.momentsPrepare(m.text, imgUrls[i]);
+                          toast("ok", r.message);
+                        } catch (e) {
+                          toast("error", e instanceof Error ? e.message : String(e));
+                        }
+                      }}
                         className="ml-auto flex items-center gap-1 rounded"
-                        style={{ padding: "2px 8px", fontSize: 10.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
-                        <Copy size={9} /> 复制
+                        style={{ padding: "3px 10px", fontSize: 10.5, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
+                        <Send size={9} /> 准备发布
                       </button>
                     </div>
                     <p style={{ fontSize: 12.5, lineHeight: 1.8, color: "var(--text)", whiteSpace: "pre-wrap" }}>{m.text}</p>

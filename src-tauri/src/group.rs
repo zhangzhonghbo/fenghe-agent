@@ -501,3 +501,175 @@ pub async fn video_generate(
         "sizeMb": (bytes.len() as f64 / 1024.0 / 1024.0 * 10.0).round() / 10.0,
     }))
 }
+
+/// 打开微信朋友圈窗口（发现 → 朋友圈），并复制文案 + 图片路径到剪贴板
+#[tauri::command]
+pub async fn moments_prepare(
+    app: tauri::AppHandle,
+    text: String,
+    image_path: Option<String>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    // 1) 复制文案到剪贴板
+    let copy_ok = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(format!("set the clipboard to (\"{}\" as text)", text.replace('"', "\\\"")))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    // 2) 打开微信朋友圈窗口
+    let lock = app.state::<crate::wechat::WxLock>();
+    let a = lock.0.clone();
+    let opened = tauri::async_runtime::spawn_blocking(move || -> bool {
+        let r1 = crate::wechat::run_bridge2(&a, "axclick", serde_json::json!({ "title": "发现" }), 20);
+        if r1.is_err() { return false; }
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let r2 = crate::wechat::run_bridge2(&a, "axclick", serde_json::json!({ "title": "朋友圈" }), 20);
+        r2.is_ok()
+    })
+    .await
+    .unwrap_or(false);
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "opened": opened,
+        "copied": copy_ok,
+        "imagePath": image_path.unwrap_or_default(),
+        "message": if opened {
+            "朋友圈已打开，文案已复制。在朋友圈点「发表」，选好图片后 ⌘V 粘贴文案即可。"
+        } else {
+            "文案已复制。请手动打开微信朋友圈（发现 → 朋友圈）"
+        },
+    }))
+}
+
+/// 后台监控视频队列：一有空位就提交，生成完成发事件通知
+#[tauri::command]
+pub async fn video_watch_start(
+    app: tauri::AppHandle,
+    prompt: String,
+    seconds: Option<u32>,
+    aspect: Option<String>,
+) -> AppResult<Value> {
+    let secs = seconds.unwrap_or(5).clamp(4, 12);
+    let ar = aspect.unwrap_or_else(|| "9:16".into());
+    let app2 = app.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let emit = |level: &str, msg: &str| {
+            let _ = tauri::Emitter::emit(&app2, "video-progress", serde_json::json!({
+                "level": level, "message": msg
+            }));
+        };
+        emit("info", "已开始排队，队列一空就会自动提交…");
+
+        for _round in 0..120 {
+            // 每 30 秒试一次
+            match group_video_try(&app2, &prompt, secs, &ar).await {
+                Ok(Some(path)) => {
+                    emit("done", &path);
+                    return;
+                }
+                Ok(None) => {
+                    // 队列满，继续等
+                }
+                Err(e) => {
+                    // 网络类错误也继续重试几次
+                    let _ = e;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+        emit("error", "排队超时（1 小时），请稍后再试");
+    });
+
+    Ok(serde_json::json!({ "ok": true, "message": "已在后台排队，队列空时自动生成并通知你" }))
+}
+
+/// 尝试一次提交；队列满返回 Ok(None)
+async fn group_video_try(
+    app: &tauri::AppHandle,
+    prompt: &str,
+    seconds: u32,
+    aspect: &str,
+) -> AppResult<Option<String>> {
+    use tauri::Manager;
+    let (key, base) = {
+        let st = app.state::<crate::store::SettingsStore>();
+        let s = st.0.lock().unwrap().clone();
+        let b = if s.llm.byok_endpoint.trim().is_empty() {
+            "https://apihub.agnes-ai.cn/v1".to_string()
+        } else {
+            s.llm.byok_endpoint.clone()
+        };
+        (s.llm.byok_api_key.clone(), b.trim_end_matches('/').to_string())
+    };
+    if key.trim().is_empty() {
+        return Err(AppError::Message("没有配置模型 Key".into()));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| AppError::Message(format!("HTTP: {e}")))?;
+
+    let body = serde_json::json!({
+        "model": "agnes-video-2.5-flash", "mode": "text",
+        "prompt": prompt, "seconds": seconds, "aspect_ratio": aspect,
+    });
+    let resp = client.post(format!("{base}/videos"))
+        .header("Authorization", format!("Bearer {key}"))
+        .json(&body).send().await
+        .map_err(|e| AppError::Message(format!("{e}")))?;
+    let status = resp.status();
+    let txt = resp.text().await.unwrap_or_default();
+    if status.as_u16() == 503 {
+        return Ok(None); // 队列满
+    }
+    if !status.is_success() {
+        return Ok(None); // 其他错误也继续等
+    }
+    let v: Value = serde_json::from_str(&txt).unwrap_or(Value::Null);
+    let id = v.get("id").and_then(|x| x.as_str())
+        .or_else(|| v.pointer("/data/id").and_then(|x| x.as_str()))
+        .or_else(|| v.get("task_id").and_then(|x| x.as_str()))
+        .map(String::from);
+    let Some(id) = id else { return Ok(None) };
+
+    // 轮询
+    for _ in 0..72 {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let r = client.get(format!("{base}/videos/{id}"))
+            .header("Authorization", format!("Bearer {key}"))
+            .send().await;
+        let Ok(r) = r else { continue };
+        let t = r.text().await.unwrap_or_default();
+        let d: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+        let st = d.get("status").and_then(|s| s.as_str())
+            .or_else(|| d.pointer("/data/status").and_then(|s| s.as_str()))
+            .unwrap_or("");
+        if matches!(st, "succeeded" | "completed" | "success" | "done") {
+            let url = d.pointer("/data/0/url").and_then(|u| u.as_str())
+                .or_else(|| d.get("url").and_then(|u| u.as_str()))
+                .or_else(|| d.get("video_url").and_then(|u| u.as_str()))
+                .or_else(|| d.pointer("/data/video_url").and_then(|u| u.as_str()));
+            if let Some(u) = url {
+                let dir = crate::paths::workspace_root(None).join("outputs/短视频");
+                std::fs::create_dir_all(&dir).ok();
+                let stamp = chrono::Local::now().format("%m%d-%H%M%S");
+                let path = dir.join(format!("视频_{stamp}.mp4"));
+                if let Ok(b) = client.get(u).send().await {
+                    if let Ok(bytes) = b.bytes().await {
+                        let _ = std::fs::write(&path, &bytes);
+                        return Ok(Some(path.to_string_lossy().to_string()));
+                    }
+                }
+            }
+        }
+        if matches!(st, "failed" | "error" | "cancelled") {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}

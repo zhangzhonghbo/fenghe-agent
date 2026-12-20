@@ -331,6 +331,8 @@ pub fn run() {
             group::image_generate,
             assistant::assistant_ask,
             group::video_generate,
+            group::video_watch_start,
+            group::moments_prepare,
             group::image_save,
             group::reveal_file,
             wechat::app_platform,

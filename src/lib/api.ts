@@ -264,6 +264,13 @@ export const api = {
     call<{ ok: boolean; answer: string }>("assistant_ask", {
       question, history: history ?? null,
     }),
+  videoWatchStart: (prompt: string, seconds?: number, aspect?: string) =>
+    call<{ ok: boolean; message: string }>("video_watch_start", {
+      prompt, seconds: seconds ?? null, aspect: aspect ?? null,
+    }),
+  momentsPrepare: (text: string, imagePath?: string) =>
+    call<{ ok: boolean; opened: boolean; copied: boolean; imagePath: string; message: string }>(
+      "moments_prepare", { text, imagePath: imagePath ?? null }),
   videoGenerate: (prompt: string, seconds?: number, aspect?: string) =>
     call<{ ok: boolean; url: string; path: string; sizeMb: number }>("video_generate", {
       prompt, seconds: seconds ?? null, aspect: aspect ?? null,

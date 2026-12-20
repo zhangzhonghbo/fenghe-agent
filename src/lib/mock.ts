@@ -433,6 +433,10 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
         { name: "崔泽娜｜童年一课", category: "服务商", industry: "教育培训", honorific: "崔老师", relation: "female", note: "教育机构老师" },
         { name: "大陈通州开店", category: "客户", industry: "门店经营", honorific: "大陈", relation: "peer", note: "通州开店" },
       ] } as T;
+    case "video_watch_start":
+      return { ok: true, message: "已在后台排队，队列空时自动生成并通知你" } as T;
+    case "moments_prepare":
+      return { ok: true, opened: true, copied: true, imagePath: "", message: "朋友圈已打开，文案已复制" } as T;
     case "video_generate":
       return { ok: true, url: "", path: "/tmp/短视频/示例.mp4", sizeMb: 2.3 } as T;
     case "assistant_ask":
