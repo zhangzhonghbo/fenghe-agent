@@ -684,6 +684,26 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       return "（浏览器预览）已恢复" as T;
     case "update_check":
       return { current: "1.0.1", latest: "1.0.1", hasUpdate: false, note: "（浏览器预览）当前为最新版" } as T;
+    case "kb_seed_templates":
+      return { ok: true, added: 9, total: 11 } as T;
+    case "kb_profile_status":
+      return { ok: true, filled: 2, total: 9, percent: 22, stale: [], items: [
+        { name: "身份与定位", filled: true, id: "k1", size: 120 },
+        { name: "服务与交付", filled: false, size: 0 },
+        { name: "价格与口径", filled: true, id: "k2", size: 90 },
+        { name: "案例库", filled: false, size: 0 },
+        { name: "常见问题", filled: false, size: 0 },
+        { name: "判断标准", filled: false, size: 0 },
+        { name: "反常识观点", filled: false, size: 0 },
+        { name: "拒绝清单", filled: true, id: "k3", size: 163 },
+        { name: "语言指纹", filled: false, size: 0 },
+      ] } as T;
+    case "style_scan_chat":
+      return { ok: true, chatTitle: "李姐 · 餐饮连锁", added: 12, totalSamples: 24, scannedChats: 3 } as T;
+    case "style_build":
+      return { ok: true, profile: "・句子短，平均 14 字\n・常用「你那边」「先说」「说白了」", samples: 24, avgLen: 14 } as T;
+    case "style_status":
+      return { ok: true, samples: 24, chats: 3, updatedAt: "" } as T;
     case "kb_list":
       return [] as T;
     case "kb_save":

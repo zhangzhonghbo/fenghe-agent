@@ -1,5 +1,6 @@
 //! 知识库：本地资料库 + bigram 倒排全文检索（零外部依赖，中文友好）
-use crate::error::AppResult;
+use serde_json::Value;
+use crate::error::{AppError, AppResult};
 use crate::paths::app_data_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -23,6 +24,12 @@ pub struct KbItem {
     pub size: usize,
     pub created_at: String,
     pub updated_at: String,
+    /// 失效日期（YYYY-MM-DD，空=长期有效）。过期后 AI 会改口「我确认下」
+    #[serde(default)]
+    pub expires_at: String,
+    /// 分身分类：know/believe/speak（空=通用）
+    #[serde(default)]
+    pub layer: String,
 }
 
 impl Default for KbItem {
@@ -37,6 +44,8 @@ impl Default for KbItem {
             size: 0,
             created_at: String::new(),
             updated_at: String::new(),
+            expires_at: String::new(),
+            layer: String::new(),
         }
     }
 }
@@ -84,6 +93,38 @@ pub fn load_all() -> Vec<KbItem> {
 /* ---------------- bigram 切分与检索 ---------------- */
 
 /// 中文 bigram + 英文/数字词元的混合切分
+/// 同义词组：查询命中任意一个，就把整组都加进检索词
+const SYNONYMS: &[&[&str]] = &[
+    &["价格", "多少钱", "费用", "收费", "报价", "价钱", "几块", "贵"],
+    &["服务", "做什么", "干什么", "能帮", "业务", "内容"],
+    &["咨询", "顾问", "陪跑", "指导", "帮忙"],
+    &["合作", "对接", "签约", "成交", "付款", "付钱"],
+    &["案例", "例子", "效果", "结果", "成果", "证明"],
+    &["流程", "怎么走", "步骤", "怎么开始", "多久"],
+    &["退", "退款", "不满意", "不行", "取消"],
+    &["身份", "你是谁", "介绍", "背景", "资质"],
+    &["痛点", "困难", "卡住", "问题", "焦虑", "麻烦"],
+];
+
+/// 把查询词按同义词组扩展开
+pub fn expand_terms(terms: &std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+    let mut out = terms.clone();
+    for group in SYNONYMS {
+        let hit = group.iter().any(|w| {
+            // 组内任一词被命中（作子串或 bigram 重叠）就算这组命中
+            terms.iter().any(|t| w.contains(t.as_str()) || t.contains(*w))
+        });
+        if hit {
+            for w in group.iter() {
+                for t in tokenize(w) {
+                    out.insert(t);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn tokenize(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::with_capacity(chars.len());
@@ -236,10 +277,12 @@ async fn semantic_scores(query: &str, items: &[KbItem]) -> Option<Vec<(usize, f6
 
 /// 核心检索：返回 top-k 命中（供命令与智能体工具共用）；有 Ollama 时混合语义分
 pub fn search_internal(items: &[KbItem], query: &str, top_k: usize) -> Vec<KbHit> {
-    let terms: HashSet<String> = tokenize(query).into_iter().collect();
-    if terms.is_empty() {
+    let base: HashSet<String> = tokenize(query).into_iter().collect();
+    if base.is_empty() {
         return vec![];
     }
+    // 同义词扩展：客户问「多少钱」也能找到「价格口径」
+    let terms = expand_terms(&base);
     let mut hits: Vec<KbHit> = items
         .iter()
         .filter(|i| i.enabled && !i.content.trim().is_empty())
@@ -793,5 +836,277 @@ pub fn kb_test_reply(state: State<'_, KbStore>, question: String) -> AppResult<s
         "topTitle": hits.first().map(|h| h.title.clone()).unwrap_or_default(),
         "hits": details,
         "verdict": verdict,
+    }))
+}
+
+// ==================== 数字分身：9 类模板 + 语言指纹 ====================
+
+/// 一键生成 9 张分身模板卡（已有同名卡则跳过，不覆盖）
+#[tauri::command]
+pub fn kb_seed_templates(state: tauri::State<'_, KbStore>) -> AppResult<Value> {
+    let templates: &[(&str, &str, &str, &str)] = &[
+        ("① 身份与定位", "know", "身份,定位,你是谁,背景,资质",
+         "【怎么填】用自己的话写清楚：\n・我做这行几年了，之前是做什么的\n・我主要帮什么人解决什么问题\n・凭什么听我的（经历、方法论、结果）\n\n【示例】\n我做了 12 年企业顾问，服务过 200 多家中小公司。我不算命、不讲吉凶，只帮老板把局面看清楚：现在该进还是该守，往哪个方向使劲，需要先解决哪一件事。"),
+        ("② 服务与交付", "know", "服务,交付,做什么,周期,形式",
+         "【怎么填】\n・具体提供什么（咨询/陪跑/课程）\n・怎么进行（线上/线下、一次多久、几次）\n・交付什么（结论报告/行动清单/复盘）\n\n【示例】\n单次咨询 90 分钟，线上视频。开始前你把情况写给我，我提前看。\n咨询中我拆你的局面，最后给你 3 条能马上做的事。\n咨询后 3 天内可以再问一次细节。"),
+        ("③ 价格与口径", "know", "价格,多少钱,费用,收费,报价,贵,优惠,打折",
+         "【怎么填】\n・各档价格\n・怎么付款\n・能不能便宜（以及为什么不能）\n\n【示例】\n单次咨询 98 元，年度顾问 998 元（一年内不限次）。\n不议价，也不做活动。价格定在这儿，是因为我一年只接固定数量的客户，多了服务不过来。"),
+        ("④ 案例库", "know", "案例,例子,效果,结果,证明,做过",
+         "【怎么填】脱敏写 2-3 个：他遇到什么 → 本能想怎么做 → 我们怎么做 → 结果\n\n【示例】\n一个做建材的老板，三家店两家亏，第一反应是关店止损。\n聊完发现不是选址问题，是人效。砍掉两个冗余岗位，第二个月就回正。\n（脱敏：行业可换、数字可模糊）"),
+        ("⑤ 常见问题", "know", "FAQ,常见问题,怎么,为什么,多久",
+         "【怎么填】把客户问过你最多的 10-20 个问题，配上你的标准答案。\n每条一行，问题 → 答案。\n\n【示例】\n问：要准备什么？→ 把最近 3 个月的情况简单写一下，越具体越好。\n问：能保证效果吗？→ 不能。我只保证帮你把问题看清楚，做不做、怎么做你自己定。"),
+        ("⑥ 判断标准", "believe", "判断,标准,建议,该不该,值不值",
+         "【怎么填】你在什么情况下会建议客户做、什么情况下会劝他别做。\n\n【示例】\n能接的：他自己已经想清楚要解决问题，只需要有人帮他看清路径。\n劝退的：还在找救命稻草的、指望花钱就能翻盘的、不愿意说实话的。"),
+        ("⑦ 反常识观点", "believe", "观点,看法,不一样,反常识",
+         "【怎么填】你跟同行最不一样的地方，写 3-5 条。\n\n【示例】\n・多数公司不是缺机会，是缺敢不做的决断\n・现金流紧张时最该做的不是找钱，是找出漏点\n・战略不是定目标，是定不做什么"),
+        ("⑧ 拒绝清单", "believe", "拒绝,不接,禁区,不做,不承诺",
+         "【保留你已有的「沟通禁区」，并补上：】\n・不接什么单\n・不承诺什么\n・不碰什么话题\n\n【示例】\n不承诺效果、不保证收益、不谈吉凶命理、不贬低同行、不报价外折扣。"),
+        ("⑨ 语言指纹", "speak", "语言,说话,风格,口头禅,语气",
+         "【这张卡由「学习我说话」自动生成，也可以手写】\n\n【示例】\n・句子短，平均 12-18 字，很少超过 30 字\n・常用「你那边」「先说」「说白了」「就是」\n・喜欢用比喻：卡住、淤堵、盘活、气血\n・很少用「您好」「非常感谢」，不用「哈」\n・从不说：赋能、闭环、抓手、落地、共情"),
+    ];
+
+    let mut items = state.0.lock().unwrap();
+    let mut added = 0;
+    let now_s = chrono::Local::now().to_rfc3339();
+    for (title, layer, tags, body) in templates {
+        if items.iter().any(|x| x.title == *title) { continue; }
+        let id = format!("kb-{}", uuid::Uuid::new_v4().simple());
+        let content = (*body).to_string();
+        items.push(KbItem {
+            id,
+            title: (*title).to_string(),
+            size: content.chars().count(),
+            content,
+            source: "分身模板".into(),
+            tags: tags.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            enabled: true,
+            created_at: now_s.clone(),
+            updated_at: now_s.clone(),
+            expires_at: String::new(),
+            layer: (*layer).to_string(),
+        });
+        added += 1;
+    }
+    save_to_disk(&items)?;
+    Ok(serde_json::json!({ "ok": true, "added": added, "total": items.len() }))
+}
+
+/// 分身完善度：9 类卡片的完成情况
+#[tauri::command]
+pub fn kb_profile_status(state: tauri::State<'_, KbStore>) -> AppResult<Value> {
+    let items = state.0.lock().unwrap();
+    let keys = ["身份与定位","服务与交付","价格与口径","案例库","常见问题","判断标准","反常识观点","拒绝清单","语言指纹"];
+    let mut filled = 0;
+    let mut list: Vec<Value> = Vec::new();
+    for k in keys {
+        let found = items.iter().find(|x| x.title.contains(k) && x.enabled);
+        let ok = found.map(|x| {
+            // 模板原文（含【怎么填】）不算填完
+            let is_template = x.content.contains("【怎么填】") || x.content.contains("【示例】");
+            x.size > 60 && !is_template
+        }).unwrap_or(false);
+        if ok { filled += 1; }
+        list.push(serde_json::json!({
+            "name": k,
+            "filled": ok,
+            "id": found.map(|x| x.id.clone()),
+            "size": found.map(|x| x.size).unwrap_or(0),
+        }));
+    }
+    // 过期卡片
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let stale: Vec<Value> = items.iter()
+        .filter(|x| !x.expires_at.trim().is_empty() && x.expires_at.as_str() < today.as_str())
+        .map(|x| serde_json::json!({ "id": x.id, "title": x.title, "expiresAt": x.expires_at }))
+        .collect();
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "filled": filled,
+        "total": keys.len(),
+        "percent": filled * 100 / keys.len(),
+        "items": list,
+        "stale": stale,
+    }))
+}
+
+// ==================== 语言指纹：从真实聊天学习"你说话" ====================
+
+fn style_file() -> std::path::PathBuf {
+    crate::paths::app_data_dir().join("style_samples.json")
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleSamples {
+    /// 我自己发出去的消息（去重后最多 800 条）
+    pub mine: Vec<String>,
+    pub scanned_chats: Vec<String>,
+    pub updated_at: String,
+}
+
+fn load_style() -> StyleSamples {
+    std::fs::read_to_string(style_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<StyleSamples>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_style(s: &StyleSamples) -> AppResult<()> {
+    let dir = crate::paths::app_data_dir();
+    std::fs::create_dir_all(&dir).ok();
+    std::fs::write(style_file(), serde_json::to_string_pretty(s)?)?;
+    Ok(())
+}
+
+/// 扫描当前打开的对话，把「我发的」消息收集起来（只收我自己的）
+#[tauri::command]
+pub async fn style_scan_chat(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, crate::wechat::WxLock>,
+) -> AppResult<Value> {
+    let a = lock.0.clone();
+    let cur = tauri::async_runtime::spawn_blocking(move || {
+        crate::wechat::run_bridge_public(&a, &["current".into()], 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))??;
+
+    let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let msgs = cur.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+
+    let mut mine: Vec<String> = msgs.iter()
+        .filter(|m| m.get("kind").and_then(|k| k.as_str()) == Some("out"))
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()).map(String::from))
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.chars().count() >= 4 && !t.starts_with("[") && !t.starts_with("http"))
+        .collect();
+
+    let mut st = load_style();
+    let before = st.mine.len();
+    for m in mine.drain(..) {
+        if !st.mine.contains(&m) { st.mine.push(m); }
+    }
+    if st.mine.len() > 800 { let cut = st.mine.len() - 800; st.mine.drain(0..cut); }
+    if !title.is_empty() && !st.scanned_chats.contains(&title) { st.scanned_chats.push(title.clone()); }
+    st.updated_at = chrono::Local::now().to_rfc3339();
+    let added = st.mine.len() - before;
+    save_style(&st)?;
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "chatTitle": title,
+        "added": added,
+        "totalSamples": st.mine.len(),
+        "scannedChats": st.scanned_chats.len(),
+    }))
+}
+
+/// 用收集到的样本生成「语言指纹」卡片
+#[tauri::command]
+pub async fn style_build(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, KbStore>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+    let st = load_style();
+    if st.mine.len() < 8 {
+        return Err(AppError::Message(format!(
+            "样本太少（现在 {} 条，至少 8 条）。请在微信里多打开几个你常聊的对话，点几次「学习这个对话」。",
+            st.mine.len()
+        )));
+    }
+
+    // 统计事实
+    let n = st.mine.len();
+    let total_chars: usize = st.mine.iter().map(|m| m.chars().count()).sum();
+    let avg_len = total_chars / n.max(1);
+    let with_period = st.mine.iter().filter(|m| m.contains('。')).count() * 100 / n;
+    let with_comma = st.mine.iter().filter(|m| m.contains('，')).count() * 100 / n;
+    let with_question = st.mine.iter().filter(|m| m.contains('？') || m.contains('?')).count() * 100 / n;
+    let with_excl = st.mine.iter().filter(|m| m.contains('！') || m.contains('!')).count() * 100 / n;
+    let with_emoji = st.mine.iter().filter(|m| m.chars().any(|c| (c as u32) > 0x1F000)).count() * 100 / n;
+    let short = st.mine.iter().filter(|m| m.chars().count() <= 12).count() * 100 / n;
+
+    let sample: Vec<String> = st.mine.iter().rev().take(60).cloned().collect();
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+
+    let system = "你是语言风格分析师。下面是一个人（老板）在微信里真实发出去的消息样本。\n\
+        任务：写出这个人的「语言指纹」，用于让 AI 模仿他说话。\n\n\
+        输出 6-10 条要点，每条一行，写清楚：\n\
+        · 句子长度和节奏\n\
+        · 高频用词、口头禅（要具体举例）\n\
+        · 常用比喻或意象\n\
+        · 标点习惯（爱不爱用句号、逗号、感叹号）\n\
+        · 语气词（啊/呢/吧/呗 用不用，用得多不多）\n\
+        · 称呼习惯\n\
+        · 绝不说的话（书面语、客套话）\n\n\
+        只输出要点，不要开场白，不要总结。每条以「・」开头。";
+
+    let stat_line = format!(
+        "样本 {} 条，平均每句 {} 字，短句(≤12字)占 {}%，\n用句号 {}%，用逗号 {}%，用问号 {}%，用感叹号 {}%，用表情 {}%。",
+        n, avg_len, short, with_period, with_comma, with_question, with_excl, with_emoji
+    );
+
+    let outcome = crate::llm::complete(&settings, &[
+        crate::llm::LlmMessage::system(system.to_string()),
+        crate::llm::LlmMessage::user(format!(
+            "【统计】\n{stat_line}\n\n【真实消息样本】\n{}",
+            sample.join("\n")
+        )),
+    ], None).await?;
+
+    let profile = outcome.content.trim().to_string();
+
+    // 写入/更新「语言指纹」卡
+    let mut items = state.0.lock().unwrap();
+    let now_s = chrono::Local::now().to_rfc3339();
+    let content = format!("{}\n\n（基于 {} 条真实消息自动学习，{}）", profile, n, now_s.split('T').next().unwrap_or(""));
+    if let Some(card) = items.iter_mut().find(|x| x.title.contains("语言指纹")) {
+        card.content = content.clone();
+        card.size = content.chars().count();
+        card.updated_at = now_s;
+        card.enabled = true;
+    } else {
+        let id = format!("kb-{}", uuid::Uuid::new_v4().simple());
+        items.push(KbItem {
+            id,
+            title: "⑨ 语言指纹".into(),
+            size: content.chars().count(),
+            content,
+            source: "自动学习".into(),
+            tags: vec!["语言".into(), "说话".into(), "风格".into()],
+            enabled: true,
+            created_at: now_s.clone(),
+            updated_at: now_s.clone(),
+            expires_at: String::new(),
+            layer: "speak".into(),
+        });
+    }
+    save_to_disk(&items)?;
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "profile": profile,
+        "samples": n,
+        "avgLen": avg_len,
+        "stats": {
+            "short": short, "period": with_period, "comma": with_comma,
+            "question": with_question, "excl": with_excl, "emoji": with_emoji
+        }
+    }))
+}
+
+/// 语言样本状态
+#[tauri::command]
+pub fn style_status() -> AppResult<Value> {
+    let st = load_style();
+    Ok(serde_json::json!({
+        "ok": true,
+        "samples": st.mine.len(),
+        "chats": st.scanned_chats.len(),
+        "updatedAt": st.updated_at,
     }))
 }

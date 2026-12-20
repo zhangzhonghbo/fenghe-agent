@@ -18,13 +18,33 @@ export default function Knowledge() {
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [busy, setBusy] = useState(false);
+  // 数字分身
+  const [profile, setProfile] = useState<{
+    filled: number; total: number; percent: number;
+    items: { name: string; filled: boolean; id?: string; size: number }[];
+    stale: { id: string; title: string; expiresAt: string }[];
+  } | null>(null);
+  const [style, setStyle] = useState({ samples: 0, chats: 0 });
+  const [styleBusy, setStyleBusy] = useState("");
   const [askQ, setAskQ] = useState("");
   const [askRes, setAskRes] = useState<{ hitCount: number; topTitle: string; hits: { title: string; score: number; snippet: string }[]; verdict: string } | null>(null);
   const [asking, setAsking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = () => api.kbList().then(setItems).catch(() => {});
-  useEffect(() => { load(); }, []);
+
+  const loadProfile = async () => {
+    try {
+      const [p, st] = await Promise.all([api.kbProfileStatus(), api.styleStatus()]);
+      setProfile(p);
+      setStyle({ samples: st.samples ?? 0, chats: st.chats ?? 0 });
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    load();
+    loadProfile();
+  }, []);
 
   async function onFilesPicked(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -147,13 +167,113 @@ export default function Knowledge() {
     <div className="kb-page">
       <div className="agents-head">
         <div>
-          <h2 className="page-title">知识库</h2>
+          <h2 className="page-title">数字分身</h2>
           <div className="page-sub">
-            你的本地智脑：智能体干活时自动检索这里的资料注入上下文 · 共 {items.length} 条
+            把"另一个你"喂给 AI：事实、判断、说话方式 · 共 {items.length} 条
             {items.filter((i) => i.enabled).length > 0 && `（${items.filter((i) => i.enabled).length} 条参与检索）`}
           </div>
         </div>
       </div>
+
+      {/* 分身完善度 */}
+      {profile && (
+        <div style={{ padding: "0 0 14px" }}>
+          <div className="flex items-center gap-3 mb-2">
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>分身完善度</span>
+            <span style={{ fontSize: 16, fontWeight: 700, color: profile.percent >= 70 ? "var(--ok)" : profile.percent >= 40 ? "var(--warn)" : "var(--danger)" }}>
+              {profile.percent}%
+            </span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>{profile.filled} / {profile.total} 类已填</span>
+            {profile.filled < profile.total && (
+              <button
+                onClick={async () => {
+                  try {
+                    const r = await api.kbSeedTemplates();
+                    toast("ok", r.added > 0 ? `已生成 ${r.added} 张模板卡，点开按提示填` : "模板已存在");
+                    load(); loadProfile();
+                  } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                }}
+                className="ml-auto rounded-lg"
+                style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+                生成 9 类模板
+              </button>
+            )}
+          </div>
+          <div style={{ height: 6, borderRadius: 3, background: "var(--surface-3)", overflow: "hidden", marginBottom: 8 }}>
+            <div style={{ width: `${Math.max(2, profile.percent)}%`, height: "100%", background: profile.percent >= 70 ? "var(--ok)" : profile.percent >= 40 ? "var(--warn)" : "var(--danger)", borderRadius: 3 }} />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {profile.items.map((it) => (
+              <span key={it.name}
+                className="rounded-full"
+                style={{
+                  padding: "2px 9px", fontSize: 10.5,
+                  background: it.filled ? "var(--ok)14" : "var(--surface-2)",
+                  color: it.filled ? "var(--ok)" : "var(--faint)",
+                  border: `1px solid ${it.filled ? "var(--ok)44" : "var(--line)"}`,
+                }}>
+                {it.filled ? "✓ " : "○ "}{it.name}
+              </span>
+            ))}
+          </div>
+
+          {/* 过期提醒 */}
+          {profile.stale.length > 0 && (
+            <div className="mt-2 rounded-lg px-3 py-2"
+              style={{ background: "rgba(229,72,77,.06)", border: "1px solid rgba(229,72,77,.2)" }}>
+              <span style={{ fontSize: 11, color: "var(--danger)" }}>
+                ⚠ 有 {profile.stale.length} 条资料已过期，AI 可能答错：{profile.stale.map((x) => x.title).join("、")}
+              </span>
+            </div>
+          )}
+
+          {/* 学习我说话 */}
+          <div className="mt-3 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+            <div className="flex items-center gap-2 mb-1.5">
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>学习我说话</span>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                已收集 {style.samples} 条你的真实消息（来自 {style.chats} 个对话）
+              </span>
+              {style.samples > 0 && (
+                <button
+                  onClick={async () => {
+                    setStyleBusy("build");
+                    try {
+                      const r = await api.styleBuild();
+                      toast("ok", `语言指纹已生成（基于 ${r.samples} 条，平均 ${r.avgLen} 字/句）`);
+                      load(); loadProfile();
+                    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                    finally { setStyleBusy(""); }
+                  }}
+                  disabled={!!styleBusy}
+                  className="ml-auto rounded-lg"
+                  style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--violet)", color: "#fff" }}>
+                  {styleBusy === "build" ? "分析中…" : "生成语言指纹"}
+                </button>
+              )}
+            </div>
+            <p style={{ fontSize: 11, color: "var(--faint)", lineHeight: 1.75, marginBottom: 8 }}>
+              在微信里打开一个你聊得最自然的对话，然后点下面按钮。AI 只统计<b>你发出去</b>的消息，
+              学会你的句长、口头禅、用词习惯，让分身说话像你。建议扫 3-5 个对话。
+            </p>
+            <button
+              onClick={async () => {
+                setStyleBusy("scan");
+                try {
+                  const r = await api.styleScanChat();
+                  toast("ok", `从「${r.chatTitle}」收集 ${r.added} 条，累计 ${r.totalSamples} 条`);
+                  loadProfile();
+                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                finally { setStyleBusy(""); }
+              }}
+              disabled={!!styleBusy}
+              className="rounded-lg"
+              style={{ padding: "5px 14px", fontSize: 11.5, border: "1px solid var(--violet)55", color: "var(--violet)", background: "var(--violet)10" }}>
+              {styleBusy === "scan" ? "读取中…" : "学习这个对话"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 三来源导入 */}
       <div className="kb-import-row">

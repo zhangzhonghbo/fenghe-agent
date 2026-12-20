@@ -41,6 +41,20 @@ export const api = {
   scheduleSave: (item: import("./types").ScheduleItem) => call<import("./types").ScheduleItem>("schedule_save", { item }),
   scheduleDelete: (id: string) => call<void>("schedule_delete", { id }),
   scheduleToggle: (id: string) => call<import("./types").ScheduleItem[]>("schedule_toggle", { id }),
+  // ===== 数字分身 =====
+  kbSeedTemplates: () => call<{ ok: boolean; added: number; total: number }>("kb_seed_templates"),
+  kbProfileStatus: () =>
+    call<{
+      ok: boolean; filled: number; total: number; percent: number;
+      items: { name: string; filled: boolean; id?: string; size: number }[];
+      stale: { id: string; title: string; expiresAt: string }[];
+    }>("kb_profile_status"),
+  styleScanChat: () =>
+    call<{ ok: boolean; chatTitle: string; added: number; totalSamples: number; scannedChats: number }>("style_scan_chat"),
+  styleBuild: () =>
+    call<{ ok: boolean; profile: string; samples: number; avgLen: number }>("style_build"),
+  styleStatus: () =>
+    call<{ ok: boolean; samples: number; chats: number; updatedAt: string }>("style_status"),
   kbList: () => call<import("./types").KbItem[]>("kb_list"),
   kbSave: (item: import("./types").KbItem) => call<import("./types").KbItem>("kb_save", { item }),
   kbDelete: (id: string) => call<void>("kb_delete", { id }),
