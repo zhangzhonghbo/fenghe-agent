@@ -1320,3 +1320,20 @@ body {
 .pv-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .pv-path { font-size: 11.5px; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-src { flex: 1; margin: 0; padding: 14px; overflow: auto; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; color: #24292f; }
+
+/* ---------- 会话列表：滚动条常显（macOS 默认隐藏，工具型界面需要看得见） ---------- */
+.chat-scroll { scrollbar-gutter: stable; }
+.chat-scroll::-webkit-scrollbar { width: 12px; }
+.chat-scroll::-webkit-scrollbar-track {
+  background: var(--surface-2);
+  border-radius: 99px;
+  margin: 4px 0;
+}
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: #b9c1d0;
+  border-radius: 99px;
+  border: 3px solid var(--surface-2);
+  background-clip: padding-box;
+  min-height: 36px;
+}
+.chat-scroll::-webkit-scrollbar-thumb:hover { background: #8f9aad; background-clip: padding-box; }

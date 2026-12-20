@@ -370,6 +370,12 @@ const DEMO_CHATS = {
     { name: "李姐 · 餐饮连锁", preview: "太贵了吧，别家便宜一半", pinned: false, muted: false, unread: "1" },
     { name: "陈工 · 制造", preview: "我先跟合伙人商量下", pinned: false, muted: false, unread: "" },
     { name: "张总 · 贸易", preview: "你们这个是不是算命的那种", pinned: false, muted: true, unread: "" },
+    { name: "刘总 · 建材", preview: "下周有空聊聊吗", pinned: false, muted: false, unread: "" },
+    { name: "赵律师 · 律所", preview: "合同我看了", pinned: false, muted: false, unread: "" },
+    { name: "孙经理 · 物流", preview: "报价单发你了", pinned: false, muted: false, unread: "" },
+    { name: "周总 · 教育", preview: "再考虑考虑", pinned: false, muted: false, unread: "" },
+    { name: "吴会计 · 财务", preview: "这个月报表出来了", pinned: false, muted: false, unread: "" },
+    { name: "郑总 · 房产", preview: "你们做过我们这个行业吗", pinned: false, muted: false, unread: "" },
   ],
 };
 

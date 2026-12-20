@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle, Check, ChevronDown, Loader2, MessageSquare, Play, RefreshCw,
-  Send, Settings2, ShieldAlert, Sparkles, Square, X, Zap,
+  Copy, Search, Send, Settings2, ShieldAlert, Sparkles, Square, X, Zap,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
@@ -39,6 +39,11 @@ function DirectMode() {
   const [status, setStatus] = useState<{ trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string } | null>(null);
   const [chats, setChats] = useState<Chat[]>([]);
   const [active, setActive] = useState("");
+  // 会话搜索（只过滤已读到的会话）
+  const [chatQuery, setChatQuery] = useState("");
+  // 建议回复：可编辑
+  const [editingIdx, setEditingIdx] = useState(-1);
+  const [editDraft, setEditDraft] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [cands, setCands] = useState<Cand[]>([]);
   const [busy, setBusy] = useState<"load" | "gen" | "">("");
@@ -64,6 +69,11 @@ function DirectMode() {
   const [newName, setNewName] = useState("");
 
   const ready = !!(status?.trusted && status?.wechatRunning && status?.chatOpen);
+
+  // 会话过滤（前端本地搜索，只作用于已读到的会话）
+  const filteredChats = chatQuery.trim()
+    ? chats.filter((c) => c.name.toLowerCase().includes(chatQuery.trim().toLowerCase()))
+    : chats;
 
   const refresh = useCallback(async (silent = true) => {
     if (!silent) setBusy("load");
@@ -383,15 +393,56 @@ function DirectMode() {
           >
             <div className="flex items-center justify-between px-3 py-2 shrink-0" style={{ borderBottom: "1px solid var(--line)" }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-dim)" }}>会话</span>
-              <span style={{ fontSize: 11, color: "var(--faint)" }}>{chats.length}</span>
+              <div className="flex items-center gap-1.5">
+                <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                  {chatQuery ? `${filteredChats.length}/${chats.length}` : chats.length}
+                </span>
+                <button
+                  onClick={() => refresh(false)}
+                  title="重新读取微信会话列表"
+                  style={{ color: "var(--muted)", display: "flex", alignItems: "center" }}
+                >
+                  <RefreshCw size={12} className={busy === "load" ? "animate-spin" : ""} />
+                </button>
+              </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto">
+
+            {/* 搜索框 */}
+            <div className="px-2 py-1.5 shrink-0" style={{ borderBottom: "1px solid var(--line)" }}>
+              <div className="flex items-center gap-1.5 rounded-md px-2"
+                style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+                <Search size={12} style={{ color: "var(--faint)", flexShrink: 0 }} />
+                <input
+                  value={chatQuery}
+                  onChange={(e) => setChatQuery(e.target.value)}
+                  placeholder="搜索联系人…"
+                  style={{
+                    flex: 1, minWidth: 0, padding: "5px 0", fontSize: 12,
+                    background: "transparent", border: "none", outline: "none",
+                    color: "var(--text)",
+                  }}
+                />
+                {chatQuery && (
+                  <button onClick={() => setChatQuery("")} style={{ color: "var(--faint)", display: "flex" }}>
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="chat-scroll flex-1 min-h-0 overflow-y-auto">
               {chats.length === 0 && (
                 <p className="px-3 py-8 text-center" style={{ fontSize: 12, color: "var(--faint)" }}>
                   {status?.trusted ? "没有读到会话" : "等待授权…"}
                 </p>
               )}
-              {chats.map((c) => {
+              {chats.length > 0 && filteredChats.length === 0 && (
+                <p className="px-3 py-6 text-center" style={{ fontSize: 11.5, color: "var(--faint)", lineHeight: 1.7 }}>
+                  没有匹配「{chatQuery}」的会话<br />
+                  <span style={{ fontSize: 10.5 }}>只能搜已读到的会话</span>
+                </p>
+              )}
+              {filteredChats.map((c) => {
                 const on = active === c.name;
                 return (
                   <button
@@ -557,16 +608,73 @@ function DirectMode() {
                         >
                           {c.tone}
                         </span>
-                        <p className="flex-1" style={{ fontSize: 12.5, lineHeight: 1.65, color: "var(--text)" }}>{c.text}</p>
+                        {editingIdx === i ? (
+                          /* 编辑态：改完再发 */
+                          <div className="flex-1 min-w-0">
+                            <textarea
+                              value={editDraft}
+                              onChange={(e) => setEditDraft(e.target.value)}
+                              autoFocus
+                              rows={3}
+                              style={{
+                                width: "100%", padding: "6px 8px", fontSize: 12.5,
+                                lineHeight: 1.65, borderRadius: 6,
+                                border: "1px solid var(--accent)", outline: "none",
+                                background: "var(--surface)", color: "var(--text)",
+                                resize: "vertical", fontFamily: "inherit",
+                              }}
+                            />
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <button
+                                onClick={() => {
+                                  if (editDraft.trim()) setCands((cs) => cs.map((x, j) => (j === i ? { ...x, text: editDraft } : x)));
+                                  setEditingIdx(-1);
+                                }}
+                                className="rounded"
+                                style={{ padding: "3px 10px", fontSize: 11, fontWeight: 600, background: "var(--accent)", color: "#fff" }}
+                              >
+                                保存
+                              </button>
+                              <button
+                                onClick={() => setEditingIdx(-1)}
+                                className="rounded"
+                                style={{ padding: "3px 10px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)" }}
+                              >
+                                取消
+                              </button>
+                              <span style={{ fontSize: 10.5, color: "var(--faint)" }}>{editDraft.length} 字</span>
+                            </div>
+                          </div>
+                        ) : (
+                          /* 展示态：点文字即可编辑 */
+                          <p
+                            className="flex-1"
+                            onClick={() => { setEditingIdx(i); setEditDraft(c.text); }}
+                            title="点一下可以修改"
+                            style={{ fontSize: 12.5, lineHeight: 1.65, color: "var(--text)", cursor: "text" }}
+                          >
+                            {c.text}
+                          </p>
+                        )}
+                        {editingIdx !== i && (
+                          <button
+                            onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制"); }}
+                            title="复制这条"
+                            className="flex items-center rounded-md shrink-0"
+                            style={{ padding: "5px 8px", border: "1px solid var(--line)", color: "var(--muted)" }}
+                          >
+                            <Copy size={12} />
+                          </button>
+                        )}
                         <button
                           onClick={() => send(c.text, key)}
-                          disabled={!!sendingKey}
+                          disabled={!!sendingKey || editingIdx === i}
                           className="flex items-center gap-1 rounded-md shrink-0 transition"
                           style={{
                             padding: "5px 10px", fontSize: 11.5, fontWeight: 600,
                             background: isSent ? "var(--ok)" : "var(--accent-soft)",
                             color: isSent ? "#fff" : "var(--accent)",
-                            opacity: sendingKey && sendingKey !== key ? 0.4 : 1,
+                            opacity: sendingKey && sendingKey !== key ? 0.4 : (editingIdx === i ? 0.4 : 1),
                           }}
                         >
                           {sendingKey === key ? <Loader2 size={12} className="animate-spin" /> : isSent ? <Check size={12} /> : <Send size={12} />}
