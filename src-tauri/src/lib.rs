@@ -14,6 +14,7 @@ mod wechat;
 mod localmodel;
 mod objection;
 mod assistant;
+mod contacts_extra;
 mod content;
 mod creatorhub;
 mod greet;
@@ -216,6 +217,7 @@ pub fn run() {
         .manage(AuthStore(Mutex::new(auth)))
         .manage(AppStateStore(Mutex::new(app_state)))
         .manage(memo::MemoStore(Mutex::new(memo::load_all())))
+        .manage(contacts_extra::ExtraStore(Mutex::new(contacts_extra::load_all())))
         .manage(replyassist::ReplyStore::default())
         .manage(wechat::WxLock::default())
         .manage(wechat::AutoState::default())
@@ -428,6 +430,10 @@ pub fn run() {
             kb::kb_search,
             kb::kb_ingest_file,
             kb::kb_collect_internal,
+            contacts_extra::contact_extra_all,
+            contacts_extra::contact_extra_set,
+            contacts_extra::contacts_export_csv,
+            contacts_extra::contact_read_from_wechat,
             kb::kb_seed_templates,
             kb::kb_fill_preset,
             kb::kb_profile_status,

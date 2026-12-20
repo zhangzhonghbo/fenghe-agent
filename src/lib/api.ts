@@ -272,6 +272,16 @@ export const api = {
     call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
   wxSendTo: (name: string, text: string) =>
     call<{ ok: boolean; chatTitle: string }>("wx_send_to", { name, text }),
+  contactExtraAll: () =>
+    call<{ ok: boolean; map: Record<string, { phone: string; wechatId: string }> }>("contact_extra_all"),
+  contactExtraSet: (friendId: string, phone?: string, wechatId?: string) =>
+    call<{ ok: boolean }>("contact_extra_set", { friendId, phone: phone ?? null, wechatId: wechatId ?? null }),
+  contactsExportCsv: (onlyWithContact?: boolean) =>
+    call<{ ok: boolean; path: string; dir: string; count: number }>("contacts_export_csv", {
+      onlyWithContact: onlyWithContact ?? false,
+    }),
+  contactReadFromWechat: () =>
+    call<{ ok: boolean; phone: string; wechatId: string }>("contact_read_from_wechat"),
   groupMembers: () =>
     call<{ ok: boolean; chatTitle: string; totalMembers: number; members: string[]; partial: boolean }>("group_members"),
   groupAnalyze: () =>

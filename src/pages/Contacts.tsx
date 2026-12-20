@@ -162,6 +162,17 @@ export default function Contacts() {
             {busy === "extract" ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
             {busy === "extract" ? "提取中…" : "提取全部联系人"}
           </button>
+          <button onClick={async () => {
+            try {
+              const r = await api.contactsExportCsv(false);
+              toast("ok", `已导出 ${r.count} 位到 ${r.path}`);
+              await api.revealFile(r.path).catch(() => {});
+            } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+          }} disabled={friends.length === 0}
+            className="flex items-center gap-1.5 rounded-lg"
+            style={{ padding: "6px 13px", fontSize: 12, fontWeight: 600, border: "1px solid var(--ok)55", color: "var(--ok)", background: "var(--ok)10", opacity: friends.length === 0 ? 0.45 : 1 }}>
+            <Download size={12} /> 导出 CSV
+          </button>
         </div>
       </div>
 
@@ -297,11 +308,23 @@ function Editor({ friend, onSaved, toast }: {
   const [note, setNote] = useState(friend.note);
   const [cat, setCat] = useState(friend.tags?.[0] ?? "未分类");
   const [saving, setSaving] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [wxid, setWxid] = useState("");
+
+  useEffect(() => {
+    api.contactExtraAll()
+      .then((r) => {
+        const e = r.map?.[friend.id];
+        if (e) { setPhone(e.phone ?? ""); setWxid(e.wechatId ?? ""); }
+      })
+      .catch(() => {});
+  }, [friend.id]);
 
   async function save() {
     setSaving(true);
     try {
       await api.friendSave({ ...friend, honorific, note, tags: [cat] });
+      await api.contactExtraSet(friend.id, phone, wxid);
       toast("ok", "已保存");
       onSaved();
     } catch (e) {
@@ -311,6 +334,19 @@ function Editor({ friend, onSaved, toast }: {
 
   return (
     <div className="px-3 pb-3" style={{ borderTop: "1px solid var(--line)" }}>
+      <div className="mt-2.5 mb-2 grid gap-2" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <div>
+          <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>手机号</label>
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="138…"
+            style={{ width: "100%", padding: "5px 9px", fontSize: 12, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>微信号</label>
+          <input value={wxid} onChange={(e) => setWxid(e.target.value)} placeholder="wxid 或自定义号"
+            style={{ width: "100%", padding: "5px 9px", fontSize: 12, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+        </div>
+      </div>
+
       <div className="mt-2.5 mb-2">
         <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>标签</label>
         <div className="flex flex-wrap gap-1.5">
