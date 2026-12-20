@@ -219,6 +219,23 @@ export const api = {
   // 微信桥接（半自动，只操作当前打开的聊天）
   appPlatform: () =>
     call<{ os: string; arch: string; canReadWeChat: boolean }>("app_platform"),
+  wxSuggestOne: (args: { context: string; lastText: string; tone: string; mode: "regen" | "human" | "shorter"; extraContext?: string; agentId?: string }) =>
+    call<{ ok: boolean; tone: string; text: string; mode: string }>("wx_suggest_one", {
+      context: args.context,
+      lastText: args.lastText,
+      tone: args.tone,
+      mode: args.mode,
+      extraContext: args.extraContext ?? null,
+      agentId: args.agentId ?? null,
+    }),
+  wxChatsScroll: (notches?: number) =>
+    call<{ ok: boolean; chats: { name: string; preview: string; time: string; pinned: boolean; muted: boolean; unread: string }[] }>(
+      "wx_chats_scroll", { notches: notches ?? 4 }),
+  wxHistory: (limit?: number) =>
+    call<{ ok: boolean; total: number; items: { id: string; chatTitle: string; text: string; tone: string; at: string }[] }>(
+      "wx_history", { limit: limit ?? 100 }),
+  wxHistoryClear: () => call<void>("wx_history_clear"),
+  wxHistoryDelete: (id: string) => call<{ ok: boolean; total: number }>("wx_history_delete", { id }),
   wxSuggestText: (text: string, extraContext?: string, agentId?: string) =>
     call<{
       chatTitle: string;
@@ -409,8 +426,12 @@ export const api = {
     ),
   chPublishStatus: (base?: string, platform?: string) =>
     call<unknown[]>("ch_publish_status", { base: base ?? null, platform: platform ?? null }),
-  wxSend: (text: string) =>
-    call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", { text }),
+  wxSend: (text: string, tone?: string, chatTitle?: string) =>
+    call<{ ok: boolean; sent: string; chatTitle: string; cleared: boolean }>("wx_send", {
+      text,
+      tone: tone ?? null,
+      chatTitle: chatTitle ?? null,
+    }),
 
   // 全自动回复（白名单）
   wxSelect: (name: string) => call<{ ok: boolean; requested: string; activeChat: string }>("wx_select", { name }),

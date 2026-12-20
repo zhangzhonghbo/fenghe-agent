@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle, Check, ChevronDown, Loader2, MessageSquare, Play, RefreshCw,
-  Copy, Search, Send, Settings2, ShieldAlert, Sparkles, Square, X, Zap,
+  Copy, History, Search, Send, Settings2, ShieldAlert, Sparkles, Square, X, Zap,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
@@ -44,6 +44,14 @@ function DirectMode() {
   // 建议回复：可编辑
   const [editingIdx, setEditingIdx] = useState(-1);
   const [editDraft, setEditDraft] = useState("");
+  // 会话翻页
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreExhausted, setMoreExhausted] = useState(false);
+  // 单条重生成中
+  const [regenKey, setRegenKey] = useState("");
+  // 发送历史
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<{ id: string; chatTitle: string; text: string; tone: string; at: string }[]>([]);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [cands, setCands] = useState<Cand[]>([]);
   const [busy, setBusy] = useState<"load" | "gen" | "">("");
@@ -101,6 +109,58 @@ function DirectMode() {
     } finally {
       if (!silent) setBusy("");
     }
+  }, []);
+
+  // 加载更多会话（滚动微信列表后读取）
+  const loadMoreChats = useCallback(async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api.wxChatsScroll(4);
+      const incoming = r.chats ?? [];
+      setChats((prev) => {
+        const seen = new Set(prev.map((x) => x.name));
+        const add = incoming.filter((c) => !seen.has(c.name));
+        if (add.length === 0) setMoreExhausted(true);
+        return [...prev, ...add];
+      });
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, toast]);
+
+  // 单条重生成 / 真人化
+  const rewriteOne = useCallback(async (idx: number, mode: "regen" | "human" | "shorter") => {
+    const c = cands[idx];
+    if (!c) return;
+    const key = `rw${idx}`;
+    setRegenKey(key);
+    try {
+      const ctx = messages.map((m) => `${m.kind === "out" ? "我" : "对方"}：${m.text}`).join("\n");
+      const lastIn = [...messages].reverse().find((m) => m.kind !== "out")?.text ?? "";
+      const r = await api.wxSuggestOne({
+        context: ctx,
+        lastText: lastIn,
+        tone: c.tone,
+        mode,
+      });
+      setCands((cs) => cs.map((x, j) => (j === idx ? { ...x, text: r.text } : x)));
+      if (mode === "human") toast("ok", "已改得更像真人");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setRegenKey("");
+    }
+  }, [cands, messages, toast]);
+
+  // 发送历史
+  const loadHistory = useCallback(async () => {
+    try {
+      const r = await api.wxHistory(100);
+      setHistory(r.items ?? []);
+    } catch { /* 历史读取失败不影响主流程 */ }
   }, []);
 
   const refreshAuto = useCallback(async () => {
@@ -174,7 +234,10 @@ function DirectMode() {
     if (!text.trim()) return;
     setSendingKey(key);
     try {
-      const r = await api.wxSend(text);
+      // key 形如 c0 / c1 / manual，据此取 tone
+      const idx = key.startsWith("c") ? Number(key.slice(1)) : -1;
+      const tone = idx >= 0 ? (cands[idx]?.tone ?? "") : "手动";
+      const r = await api.wxSend(text, tone, active);
       if (r.ok) {
         setSentOk(key);
         setLastSentAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
@@ -285,6 +348,19 @@ function DirectMode() {
             <ShieldAlert size={12} /> 异议库 {objList.length > 0 && `(${objList.length})`}
           </button>
           <button
+            onClick={() => { setShowHistory((v) => !v); if (!showHistory) loadHistory(); }}
+            className="flex items-center gap-1 rounded-lg"
+            style={{
+              padding: "4px 10px", fontSize: 11.5,
+              background: showHistory ? "var(--accent-soft)" : "transparent",
+              color: showHistory ? "var(--accent)" : "var(--muted)",
+              border: "1px solid var(--line)",
+            }}
+            title="查看已发送的消息记录"
+          >
+            <History size={12} /> 历史
+          </button>
+          <button
             onClick={() => refresh(false)}
             className="flex items-center justify-center rounded-lg"
             style={{ width: 30, height: 30, border: "1px solid var(--line)", color: "var(--muted)" }}
@@ -314,6 +390,76 @@ function DirectMode() {
       )}
       {status?.trusted && !status.wechatRunning && (
         <Tip color="var(--danger)" title="微信没有在运行" desc="请先打开微信并登录。" />
+      )}
+
+      {/* 发送历史抽屉 */}
+      {showHistory && (
+        <div
+          className="shrink-0 px-5 py-3"
+          style={{ background: "var(--surface-2)", borderBottom: "1px solid var(--line)", maxHeight: 300, overflowY: "auto" }}
+        >
+          <div className="flex items-center gap-2 mb-2">
+            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-dim)" }}>发送历史</span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>{history.length} 条</span>
+            {history.length > 0 && (
+              <button
+                onClick={async () => {
+                  if (!confirm("确认清空全部发送历史？")) return;
+                  try { await api.wxHistoryClear(); setHistory([]); toast("ok", "已清空"); } catch { /* ignore */ }
+                }}
+                className="ml-auto"
+                style={{ fontSize: 11, color: "var(--danger)" }}
+              >
+                清空
+              </button>
+            )}
+          </div>
+          {history.length === 0 ? (
+            <p style={{ fontSize: 12, color: "var(--faint)", padding: "12px 0", textAlign: "center" }}>
+              还没有发送记录
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {history.map((h) => (
+                <div key={h.id} className="flex items-start gap-2 rounded-lg px-3 py-2"
+                  style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "var(--text-dim)" }}>
+                        {h.chatTitle || "当前会话"}
+                      </span>
+                      {h.tone && (
+                        <span className="rounded" style={{ padding: "0 5px", fontSize: 9.5, background: "var(--accent-soft)", color: "var(--accent)" }}>
+                          {h.tone}
+                        </span>
+                      )}
+                      <span style={{ fontSize: 10, color: "var(--faint)", marginLeft: "auto" }}>
+                        {new Date(h.at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--text)", marginTop: 2, lineHeight: 1.6 }}>{h.text}</p>
+                  </div>
+                  <button
+                    onClick={() => { navigator.clipboard.writeText(h.text); toast("ok", "已复制"); }}
+                    title="复制"
+                    style={{ color: "var(--faint)", flexShrink: 0 }}
+                  >
+                    <Copy size={11} />
+                  </button>
+                  <button
+                    onClick={async () => {
+                      try { await api.wxHistoryDelete(h.id); loadHistory(); } catch { /* ignore */ }
+                    }}
+                    title="删除这条记录"
+                    style={{ color: "var(--faint)", flexShrink: 0 }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {/* 异议库抽屉 */}
@@ -469,6 +615,32 @@ function DirectMode() {
                   </button>
                 );
               })}
+
+              {/* 加载更多：滚动微信会话列表读取下一页 */}
+              {chats.length > 0 && (
+                <div className="px-2 py-2">
+                  <button
+                    onClick={loadMoreChats}
+                    disabled={loadingMore || moreExhausted}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg"
+                    style={{
+                      padding: "6px 0", fontSize: 11.5,
+                      background: "var(--surface-2)",
+                      border: "1px dashed var(--line-strong)",
+                      color: moreExhausted ? "var(--faint)" : "var(--accent)",
+                      opacity: loadingMore ? 0.6 : 1,
+                    }}
+                  >
+                    {loadingMore ? <Loader2 size={11} className="animate-spin" /> : null}
+                    {moreExhausted ? "没有更多了" : loadingMore ? "正在读取下一页…" : "加载更多会话"}
+                  </button>
+                  {!moreExhausted && (
+                    <p style={{ fontSize: 9.5, color: "var(--faint)", textAlign: "center", marginTop: 4, lineHeight: 1.5 }}>
+                      会滚动微信会话列表
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -657,14 +829,41 @@ function DirectMode() {
                           </p>
                         )}
                         {editingIdx !== i && (
-                          <button
-                            onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制"); }}
-                            title="复制这条"
-                            className="flex items-center rounded-md shrink-0"
-                            style={{ padding: "5px 8px", border: "1px solid var(--line)", color: "var(--muted)" }}
-                          >
-                            <Copy size={12} />
-                          </button>
+                          <div className="flex flex-col gap-1 shrink-0">
+                            <div className="flex gap-1">
+                              <button
+                                onClick={() => rewriteOne(i, "human")}
+                                disabled={!!regenKey || !!sendingKey}
+                                title="改得更像真人（去 AI 味）"
+                                className="flex items-center rounded-md"
+                                style={{
+                                  padding: "4px 7px", fontSize: 10.5,
+                                  border: "1px solid var(--violet)44", color: "var(--violet)",
+                                  background: "var(--violet)10", opacity: regenKey ? 0.5 : 1,
+                                }}
+                              >
+                                {regenKey === `rw${i}` ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
+                                真人
+                              </button>
+                              <button
+                                onClick={() => rewriteOne(i, "regen")}
+                                disabled={!!regenKey || !!sendingKey}
+                                title="换一条同风格"
+                                className="flex items-center rounded-md"
+                                style={{ padding: "4px 7px", border: "1px solid var(--line)", color: "var(--muted)", opacity: regenKey ? 0.5 : 1 }}
+                              >
+                                <RefreshCw size={10} />
+                              </button>
+                              <button
+                                onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制"); }}
+                                title="复制这条"
+                                className="flex items-center rounded-md"
+                                style={{ padding: "4px 7px", border: "1px solid var(--line)", color: "var(--muted)" }}
+                              >
+                                <Copy size={10} />
+                              </button>
+                            </div>
+                          </div>
                         )}
                         <button
                           onClick={() => send(c.text, key)}

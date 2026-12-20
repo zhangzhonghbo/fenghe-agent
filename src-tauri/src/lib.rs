@@ -218,6 +218,7 @@ pub fn run() {
         .manage(wechat::AutoState::default())
         .manage(objection::ObjectionStore(Mutex::new(objection::load_and_seed())))
         .manage(content::ContentStore(Mutex::new(content::load_all())))
+        .manage(wechat::HistoryStore::default())
         .manage(creatorhub::ChSession::default())
         .manage(creatorhub::PublishLock::default())
         .manage(tasks::TaskStore(Mutex::new(tasks::load_all())))
@@ -290,8 +291,13 @@ pub fn run() {
             wechat::wx_status,
             wechat::wx_current,
             wechat::wx_chats,
+            wechat::wx_chats_scroll,
             wechat::wx_suggest,
             wechat::wx_suggest_text,
+            wechat::wx_suggest_one,
+            wechat::wx_history,
+            wechat::wx_history_clear,
+            wechat::wx_history_delete,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

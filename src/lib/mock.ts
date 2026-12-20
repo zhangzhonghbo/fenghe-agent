@@ -415,6 +415,22 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
     // ===== 微信客服 =====
     case "app_platform":
       return { os: "macos", arch: "arm64", canReadWeChat: true } as T;
+    case "wx_suggest_one":
+      return { ok: true, tone: "简洁", text: "这个真没固定价，得看具体情况。你先说说你们啥情况？", mode: "human" } as T;
+    case "wx_chats_scroll":
+      return { ok: true, chats: [
+        { name: "钱总 · 咨询", preview: "好的", time: "上周", pinned: false, muted: false, unread: "" },
+        { name: "冯总 · 餐饮", preview: "想再聊聊", time: "上周", pinned: false, muted: false, unread: "" },
+        { name: "蒋总 · 电商", preview: "收到", time: "上周", pinned: false, muted: false, unread: "" },
+      ] } as T;
+    case "wx_history":
+      return { ok: true, total: 2, items: [
+        { id: "h1", chatTitle: "王总 · 律所", text: "看用量。你先说下现在一个月投多少，我算个准数给你。", tone: "简洁", at: new Date().toISOString() },
+        { id: "h2", chatTitle: "李姐 · 餐饮连锁", text: "价格先不急。你那边现在最卡的是哪块？", tone: "安抚", at: new Date(Date.now()-3600000).toISOString() },
+      ] } as T;
+    case "wx_history_clear":
+    case "wx_history_delete":
+      return { ok: true, total: 0 } as T;
     case "wx_suggest_text":
       return {
         chatTitle: "粘贴的对话",

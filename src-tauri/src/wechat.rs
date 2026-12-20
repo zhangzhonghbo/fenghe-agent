@@ -165,6 +165,42 @@ pub fn run_bridge_public(lock: &Arc<Mutex<()>>, args: &[String], timeout_secs: u
     run_bridge(lock, args, timeout_secs)
 }
 
+/// 带参数调用桥接（用于 scroll 这类需要传参的命令）
+fn run_bridge2(lock: &std::sync::Arc<std::sync::Mutex<()>>, cmd: &str, extra: Value, timeout_s: u64) -> AppResult<Value> {
+    let _g = lock.lock().map_err(|_| AppError::Message("桥接忙".into()))?;
+    ensure_daemon()?;
+    let (in_dir, out_dir) = bridge_dirs();
+    let id = format!("{}-{}", cmd, uuid::Uuid::new_v4().simple());
+    let mut obj = extra;
+    if let Some(m) = obj.as_object_mut() {
+        m.insert("id".into(), Value::String(id.clone()));
+        m.insert("cmd".into(), Value::String(cmd.to_string()));
+    }
+    let in_path = in_dir.join(format!("{id}.cmd"));
+    std::fs::write(&in_path, serde_json::to_string(&obj)?)?;
+
+    let out_path = out_dir.join(format!("{id}.json"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s);
+    loop {
+        if out_path.exists() {
+            let txt = std::fs::read_to_string(&out_path).unwrap_or_default();
+            let _ = std::fs::remove_file(&out_path);
+            let v: Value = serde_json::from_str(&txt)
+                .map_err(|e| AppError::Message(format!("桥接返回异常: {e}")))?;
+            if v.get("ok").and_then(|b| b.as_bool()) == Some(false) {
+                let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or("桥接调用失败");
+                return Err(AppError::Message(msg.to_string()));
+            }
+            return Ok(v);
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = std::fs::remove_file(&in_path);
+            return Err(AppError::Message("桥接超时".into()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
 fn run_bridge(_lock: &Arc<Mutex<()>>, args: &[String], _timeout_secs: u64) -> AppResult<Value> {
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("status");
     match cmd {
@@ -225,9 +261,30 @@ pub async fn wx_chats(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
         .await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
+/// 会话翻页：向下滚动微信会话列表后重新读取（notches>0 向下，<0 向上）
+#[tauri::command]
+pub async fn wx_chats_scroll(
+    lock: tauri::State<'_, WxLock>,
+    notches: Option<i32>,
+) -> AppResult<Value> {
+    let a = lock.0.clone();
+    let n = notches.unwrap_or(4).clamp(-40, 40);
+    tauri::async_runtime::spawn_blocking(move || {
+        run_bridge2(&a, "scroll", serde_json::json!({ "notches": n }), 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
 /// 向当前聊天发送文本（半自动：必须先由用户确认）
 #[tauri::command]
-pub async fn wx_send(lock: tauri::State<'_, WxLock>, text: String) -> AppResult<Value> {
+pub async fn wx_send(
+    lock: tauri::State<'_, WxLock>,
+    history: tauri::State<'_, HistoryStore>,
+    text: String,
+    tone: Option<String>,
+    chat_title: Option<String>,
+) -> AppResult<Value> {
     let t = text.trim().to_string();
     if t.is_empty() {
         return Err(AppError::Message("发送内容为空".into()));
@@ -236,16 +293,28 @@ pub async fn wx_send(lock: tauri::State<'_, WxLock>, text: String) -> AppResult<
         return Err(AppError::Message("消息过长（超过 2000 字），请拆分".into()));
     }
     let a = lock.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let t2 = t.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
         let stamp = chrono::Local::now().timestamp_micros();
         let p = std::env::temp_dir().join(format!("wxbridge_text_{stamp}.txt"));
-        std::fs::write(&p, &t).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
+        std::fs::write(&p, &t2).map_err(|e| AppError::Message(format!("写临时文件失败: {e}")))?;
         let r = run_bridge(&a, &["send".into(), p.to_string_lossy().to_string()], 25);
         let _ = std::fs::remove_file(&p);
         r
     })
     .await
-    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+
+    // 发送成功才记历史
+    if r.is_ok() {
+        record_sent(
+            &history,
+            chat_title.as_deref().unwrap_or(""),
+            &t,
+            tone.as_deref().unwrap_or(""),
+        );
+    }
+    r
 }
 
 /// 把聊天记录拼成给模型的上下文
@@ -626,6 +695,68 @@ fn last_incoming(current: &Value) -> String {
 }
 
 /// 基于当前聊天内容 + 知识库生成候选（供 wx_suggest 与自动回复共用）
+/// 拼装岗位设定 + 知识库 + 异议库（多个命令共用）
+fn build_prompt_parts(
+    app: &tauri::AppHandle,
+    last_text: &str,
+    agent_id: Option<&String>,
+) -> (String, String, String) {
+    use tauri::Manager;
+
+    let kb_state = app.state::<crate::kb::KbStore>();
+    let items: Vec<crate::kb::KbItem> = kb_state.0.lock().unwrap().clone();
+    let kb_block = crate::kb::build_context_block(&items, last_text, 1400);
+
+    let obj_state = app.state::<crate::objection::ObjectionStore>();
+    let objections = obj_state.0.lock().unwrap().clone();
+    let obj_block = crate::objection::build_objection_block(&objections, last_text);
+
+    let kb_part = if kb_block.trim().is_empty() {
+        "（知识库里没有匹配资料。这种情况一律不要编，按「我确认一下」处理。）".to_string()
+    } else {
+        format!("【可以用的事实资料】\n{kb_block}\n\n以上是唯一可信的信息来源。")
+    };
+    let obj_part = if obj_block.trim().is_empty() { String::new() } else { format!("\n{obj_block}\n") };
+
+    let mut persona = String::new();
+    if let Some(aid) = agent_id {
+        let agent_state = app.state::<crate::agents::AgentCardStore>();
+        let cards = agent_state.0.lock().unwrap().clone();
+        if let Some(card) = cards.iter().find(|a| &a.id == aid) {
+            if !card.system_extra.trim().is_empty() {
+                persona = format!("\n【岗位设定：{}】\n{}\n", card.name, card.system_extra);
+            }
+        }
+    }
+    (persona, kb_part, obj_part)
+}
+
+/// 「去 AI 化」规则块：让输出像真人在微信打字
+pub const HUMAN_RULES: &str = "\
+【真人化要求（最高优先级，违反即失败）】\n\
+以下都是 AI 味，一律禁止出现：\n\
+· 对仗排比：「不是…而是…」全篇最多用一次\n\
+· 书面连接词：因此、从而、然而、此外、综上、首先、其次、再者、与此同时\n\
+· 空泛副词：极大地、显著地、有效地、充分地、深入地、进一步\n\
+· 万能收尾：希望对你有帮助、有问题随时问我、祝您生活愉快、感谢您的信任\n\
+· 过度礼貌：您好、请问、麻烦您、非常感谢、万分感谢、很高兴为您服务\n\
+· 破折号「——」、括号补充说明、书名号引用\n\
+· 每句都完整主谓宾、句长均匀、像作文\n\
+· 商业黑话：赋能、闭环、抓手、落地、对齐、颗粒度\n\
+\n\
+真人打微信是这样的：\n\
+· 一句话通常只有 3-10 个字，一句一个意思，宁短不长\n\
+· 很少用句号，用逗号断开或者直接断句\n\
+· 会用语气词：啊、呢、吧、呗、嘛、哈、看情况\n\
+· 会省略主语：「看了，行」「等下发你」「这个可以有」\n\
+· 数字口语化：「三千二」「一百来块」「两三天」「小一万」\n\
+· 会用反问：「你说呢」「这不就是」「那你说咋办」\n\
+· 先给结论，理由放后面，或者干脆不给\n\
+· 想强调就重复一遍：「真的，确实不行」\n\
+· 偶尔自我修正：「我意思是」「或者说」「不对，应该说」\n\
+· 不用完整句子也能回：一个字「行」「懂」「好」，都算正常\n\
+";
+
 /// 起草回复的核心逻辑：不依赖微信桥接，macOS / Windows 通用。
 /// chat_title / context / last_text 由调用方提供（桥接读取，或用户粘贴）。
 pub async fn suggest_core(
@@ -645,45 +776,17 @@ pub async fn suggest_core(
         return Err(AppError::Message("没有对话内容".into()));
     }
 
-    let kb_state = app.state::<crate::kb::KbStore>();
-    let items: Vec<crate::kb::KbItem> = kb_state.0.lock().unwrap().clone();
-    let query = if last_text.is_empty() { context.clone() } else { last_text.clone() };
-    let kb_block = crate::kb::build_context_block(&items, &query, 1400);
-
-    // 异议库匹配（客户这句话像以前哪个刁难，参考当时怎么回的）
-    let obj_state = app.state::<crate::objection::ObjectionStore>();
-    let objections = obj_state.0.lock().unwrap().clone();
-    let obj_block = crate::objection::build_objection_block(&objections, &last_text);
-
-    let kb_part = if kb_block.trim().is_empty() {
-        "（知识库里没有匹配资料。这种情况一律不要编，按「我确认一下」处理。）".to_string()
-    } else {
-        format!("【可以用的事实资料】\n{kb_block}\n\n以上是唯一可信的信息来源。")
-    };
-    let obj_part = if obj_block.trim().is_empty() { String::new() } else { format!("\n{obj_block}\n") };
-
-    // 读取岗位智能体的指令（有则注入，无则用通用客服）
-    let mut persona = String::new();
-    if let Some(aid) = agent_id.as_ref() {
-        let agent_state = app.state::<crate::agents::AgentCardStore>();
-        let cards = agent_state.0.lock().unwrap().clone();
-        if let Some(card) = cards.iter().find(|a| &a.id == aid) {
-            if !card.system_extra.trim().is_empty() {
-                persona = format!("\n【岗位设定：{}】\n{}\n", card.name, card.system_extra);
-            }
-        }
-    }
+    let (persona, kb_part, obj_part) = build_prompt_parts(app, &last_text, agent_id.as_ref());
 
     let system = format!(
         "你是老板的私人回复助手。下面是老板和一个聊天对象的微信对话记录，你要帮老板起草**下一条**要发出去的消息。\n\
          {persona}{kb_part}\n{obj_part}\n\
          【硬性规则，违反即失败】\n\
-         1. 只能用资料里明确写到的信息。资料没写的一律回答「我确认下，稍后回复您」，绝不编造价格、时间、效果、案例。\n\
+         1. 只能用资料里明确写到的信息。资料没写的一律回答「我确认下，稍后回复你」，绝不编造价格、时间、效果、案例。\n\
          2. 不承诺效果、不保证结果、不透露底价、不贬低同行、不提法律赔偿。\n\
-         3. 像真人在微信打字：短句、口语、可以不用句号。\n\
-         4. 禁止「首先/其次/最后」「感谢您的咨询」「很高兴为您服务」「如有疑问请随时联系」等客服腔。\n\
-         5. 禁止出现「AI」「机器人」「智能助手」「自动回复」字样。\n\
-         6. 禁止分点、编号、markdown、加粗。\n\n\
+         3. 禁止出现「AI」「机器人」「智能助手」「自动回复」字样。\n\
+         4. 禁止分点、编号、markdown、加粗。\n\n\
+         {HUMAN_RULES}\n\
          【输出格式，严格照此，三条缺一不可】\n\
          【简洁】\n（20-40 字，直接给结论或下一步）\n\
          【详细】\n（60-100 字，给理由 + 具体下一步）\n\
@@ -778,6 +881,75 @@ pub async fn wx_suggest_text(
     }))
 }
 
+/// 单条重生成 / 真人化改写
+/// mode: "regen"（换一条同风格）| "human"（把这条改得更像真人）| "shorter"（砍短）
+#[tauri::command]
+pub async fn wx_suggest_one(
+    app: tauri::AppHandle,
+    context: String,
+    last_text: String,
+    tone: String,
+    mode: String,
+    extra_context: Option<String>,
+    agent_id: Option<String>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    let (persona, kb_part, obj_part) = build_prompt_parts(&app, &last_text, agent_id.as_ref());
+
+    let (task, extra_rule) = match mode.as_str() {
+        "human" => (
+            format!("把下面这条微信回复改写得更像真人手打的。\n原句：{context}"),
+            "只输出改写后的一句话，不要解释，不要加引号。保持原意和信息量，字数可以上下浮动。",
+        ),
+        "shorter" => (
+            format!("把下面这条微信回复砍短，去掉可有可无的字，事实一个不能少。\n原句：{context}"),
+            "只输出改写后的一句话，不要解释。",
+        ),
+        _ => (
+            format!("重新写一条「{tone}」风格的回复。\n对话：\n{context}\n\n对方最后说的：{last_text}"),
+            "只输出这一条回复的正文，不要加【标签】，不要解释。",
+        ),
+    };
+
+    let system = format!(
+        "你是老板的私人回复助手，帮老板起草微信消息。\n\
+         {persona}{kb_part}\n{obj_part}\n\
+         【硬性规则】\n\
+         1. 只能用资料里写到的信息，没写的一律「我确认下，稍后回复你」。\n\
+         2. 不承诺效果、不透露底价、不提「AI/机器人」。\n\
+         3. {extra_rule}\n\n\
+         {HUMAN_RULES}"
+    );
+
+    let settings_state = app.state::<crate::store::SettingsStore>();
+    let settings = settings_state.0.lock().unwrap().clone();
+    let outcome = crate::llm::complete(&settings, &[
+        crate::llm::LlmMessage::system(system),
+        crate::llm::LlmMessage::user(format!(
+            "{task}{}",
+            extra_context.as_ref().filter(|s| !s.trim().is_empty())
+                .map(|s| format!("\n\n【老板补充的背景】\n{s}")).unwrap_or_default()
+        )),
+    ], None).await?;
+
+    let mut text = outcome.content.trim().to_string();
+    // 去掉可能带的标签和引号
+    for pfx in ["【简洁】", "【详细】", "【安抚】", "【", "「", "\""] {
+        if text.starts_with(pfx) {
+            if let Some(end) = text.find('】') { text = text[end + 1..].trim().to_string(); }
+            else { text = text.trim_start_matches(pfx).trim().to_string(); }
+        }
+    }
+    text = text.trim_matches('「').trim_matches('」').trim_matches('"').trim().to_string();
+
+    if text.is_empty() {
+        return Err(AppError::Message("模型没有返回内容，请重试".into()));
+    }
+
+    Ok(serde_json::json!({ "ok": true, "tone": tone, "text": text, "mode": mode }))
+}
+
 /// 当前平台（前端据此切换：macOS 直读 / 其他平台粘贴）
 #[tauri::command]
 pub fn app_platform() -> Value {
@@ -802,4 +974,84 @@ fn send_text(lock: &Arc<Mutex<()>>, text: &str) -> AppResult<Value> {
     let r = run_bridge(lock, &["send".into(), p.to_string_lossy().to_string()], 25);
     let _ = std::fs::remove_file(&p);
     r
+}
+
+// ==================== 发送历史 ====================
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentRecord {
+    pub id: String,
+    pub chat_title: String,
+    pub text: String,
+    pub tone: String,
+    pub at: String,
+}
+
+pub struct HistoryStore(pub std::sync::Mutex<Vec<SentRecord>>);
+
+impl Default for HistoryStore {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(load_history()))
+    }
+}
+
+fn history_path() -> std::path::PathBuf {
+    crate::paths::app_data_dir().join("wx_sent_history.json")
+}
+
+fn load_history() -> Vec<SentRecord> {
+    std::fs::read_to_string(history_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<SentRecord>>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_history(items: &[SentRecord]) -> AppResult<()> {
+    let dir = crate::paths::app_data_dir();
+    std::fs::create_dir_all(&dir).ok();
+    let txt = serde_json::to_string_pretty(items)?;
+    std::fs::write(history_path(), txt)?;
+    Ok(())
+}
+
+/// 记录一条已发送的消息（内部调用，最多保留 500 条）
+pub fn record_sent(store: &HistoryStore, chat_title: &str, text: &str, tone: &str) {
+    let mut list = store.0.lock().unwrap();
+    list.insert(0, SentRecord {
+        id: format!("s-{}", uuid::Uuid::new_v4().simple()),
+        chat_title: chat_title.to_string(),
+        text: text.to_string(),
+        tone: tone.to_string(),
+        at: chrono::Local::now().to_rfc3339(),
+    });
+    list.truncate(500);
+    let _ = save_history(&list);
+}
+
+#[tauri::command]
+pub fn wx_history(store: tauri::State<'_, HistoryStore>, limit: Option<usize>) -> AppResult<Value> {
+    let list = store.0.lock().unwrap().clone();
+    let n = limit.unwrap_or(100).min(list.len());
+    Ok(serde_json::json!({
+        "ok": true,
+        "total": list.len(),
+        "items": &list[..n],
+    }))
+}
+
+#[tauri::command]
+pub fn wx_history_clear(store: tauri::State<'_, HistoryStore>) -> AppResult<()> {
+    store.0.lock().unwrap().clear();
+    let _ = save_history(&[]);
+    Ok(())
+}
+
+/// 删除单条历史
+#[tauri::command]
+pub fn wx_history_delete(store: tauri::State<'_, HistoryStore>, id: String) -> AppResult<Value> {
+    let mut list = store.0.lock().unwrap();
+    list.retain(|x| x.id != id);
+    let _ = save_history(&list);
+    Ok(serde_json::json!({ "ok": true, "total": list.len() }))
 }
