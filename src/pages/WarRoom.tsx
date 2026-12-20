@@ -32,6 +32,8 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   const toast = useToast();
   const [follow, setFollow] = useState<Item[]>([]);
   const [convert, setConvert] = useState<Item[]>([]);
+  const [expandFollow, setExpandFollow] = useState(40);
+  const [expandConvert, setExpandConvert] = useState(40);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, { tone: string; text: string }[]>>({});
   const [busy, setBusy] = useState("");
@@ -45,10 +47,10 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
       const c: Item[] = (r.convert ?? []) as Item[];
       setFollow(only === "convert" ? [] : f);
       setConvert(only === "follow" ? [] : c);
-      // 默认全选
+      // 默认只勾前 20 位（避免一次生成上百条，AI 费用失控）
       const sel: Record<string, boolean> = {};
       const vis = only === "convert" ? c : only === "follow" ? f : [...f, ...c];
-      vis.forEach((it) => { sel[it.friendId] = true; });
+      vis.slice(0, 20).forEach((it) => { sel[it.friendId] = true; });
       setSelected(sel);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -74,6 +76,10 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   }
 
   async function genSelected() {
+    if (selectedList.length > 30) {
+      toast("error", `一次最多生成 30 条（已选 ${selectedList.length} 条），请减少选择`);
+      return;
+    }
     setBusy("all");
     for (const it of selectedList) {
       try {
@@ -117,17 +123,24 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
     }
   }
 
-  function Section({ title, items, color }: { title: string; items: Item[]; color: string }) {
+  function Section({ title, items, color, expand, setExpand }: {
+    title: string; items: Item[]; color: string;
+    expand: number; setExpand: (n: number) => void;
+  }) {
     if (items.length === 0) return null;
+    const shownItems = items.slice(0, expand);
     return (
       <div className="mb-4">
         <div className="mb-2 flex items-center gap-2">
           <span style={{ width: 3, height: 13, background: color, borderRadius: 2 }} />
           <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>{title}</span>
-          <span style={{ fontSize: 11, color: "var(--faint)" }}>{items.length} 项</span>
+          <span style={{ fontSize: 11, color: "var(--faint)" }}>
+            共 {items.length} 项
+            {items.length > shownItems.length && `，已显示 ${shownItems.length}`}
+          </span>
         </div>
         <div className="flex flex-col gap-2">
-          {items.map((it) => {
+          {shownItems.map((it) => {
             const k = keyOf(it);
             const on = selected[it.friendId];
             const ds = drafts[k];
@@ -204,6 +217,13 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
             );
           })}
         </div>
+        {items.length > shownItems.length && (
+          <button onClick={() => setExpand(expand + 80)}
+            className="mt-2 w-full rounded-lg py-2"
+            style={{ fontSize: 11.5, border: "1px solid var(--line)", color: "var(--text-dim)", background: "var(--surface)" }}>
+            加载更多（还有 {items.length - shownItems.length} 项）
+          </button>
+        )}
       </div>
     );
   }
@@ -261,8 +281,8 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                 <button onClick={() => setSelected({})}
                   style={{ fontSize: 11, color: "var(--faint)" }}>取消</button>
               </div>
-              <Section title="跟进 · 保持联系" items={follow} color="var(--accent)" />
-              <Section title="转化 · 推进成交" items={convert} color="var(--warn)" />
+              <Section title="跟进 · 保持联系" items={follow} color="var(--accent)" expand={expandFollow} setExpand={setExpandFollow} />
+              <Section title="转化 · 推进成交" items={convert} color="var(--warn)" expand={expandConvert} setExpand={setExpandConvert} />
             </>
           )}
         </div>

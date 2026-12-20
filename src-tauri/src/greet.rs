@@ -1122,7 +1122,8 @@ pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
             let bn = b.1.last_greet_at.trim().is_empty();
             bn.cmp(&an).then(b.0.cmp(&a.0))
         });
-        bucket.truncate(pol.daily_max);
+        // 作战台展示全部到期的人，不再按每日上限截断
+        // （每日上限只在「每日问候」页生效，避免一天打扰太多人）
         for (days, f) in bucket {
             let honorific = if f.honorific.trim().is_empty() {
                 infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
@@ -1142,7 +1143,7 @@ pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
     }
 
     // 转化：意向阶段的人，每人给一条推进建议
-    for f in d.friends.iter().filter(|f| f.stage == "intent").take(5) {
+    for f in d.friends.iter().filter(|f| f.stage == "intent") {
         let honorific = if f.honorific.trim().is_empty() {
             infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
         } else { f.honorific.clone() };
@@ -1160,6 +1161,8 @@ pub fn daily_plan(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
 
     Ok(serde_json::json!({
         "ok": true,
+        "followCount": follow.len(),
+        "convertCount": convert.len(),
         "follow": follow,
         "convert": convert,
         "acquire": [],
