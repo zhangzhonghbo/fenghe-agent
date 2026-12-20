@@ -260,6 +260,10 @@ export const api = {
     call<{ ok: boolean; url: string; dataUrl: string }>("image_generate", {
       prompt, size: size ?? null,
     }),
+  assistantAsk: (question: string, history?: { role: string; content: string }[]) =>
+    call<{ ok: boolean; answer: string }>("assistant_ask", {
+      question, history: history ?? null,
+    }),
   imageSave: (args: { url?: string; dataUrl?: string; filename: string }) =>
     call<{ ok: boolean; path: string; dir: string }>("image_save", {
       url: args.url ?? null, dataUrl: args.dataUrl ?? null, filename: args.filename,
@@ -277,8 +281,10 @@ export const api = {
       totalDue: number;
     }>("daily_plan"),
   friendDiagnose: (ids: string[]) =>
-    call<{ ok: boolean; updated: number; items: { name: string; stage: string; stageLabel: string; reason: string; next: string }[] }>(
-      "friend_diagnose", { ids }),
+    call<{
+      ok: boolean; updated: number; remaining?: number; diagnosedTotal?: number;
+      items: { name: string; stage: string; stageLabel: string; reason: string; next: string }[];
+    }>("friend_diagnose", { ids }),
   friendSetStage: (id: string, stage: string) =>
     call<{ ok: boolean }>("friend_set_stage", { id, stage }),
   friendImportRaw: (names: string[]) =>

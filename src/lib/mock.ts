@@ -433,6 +433,8 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
         { name: "崔泽娜｜童年一课", category: "服务商", industry: "教育培训", honorific: "崔老师", relation: "female", note: "教育机构老师" },
         { name: "大陈通州开店", category: "客户", industry: "门店经营", honorific: "大陈", relation: "peer", note: "通州开店" },
       ] } as T;
+    case "assistant_ask":
+      return { ok: true, answer: "先看今天有没有该问候的人，再挑一个群发条有价值的消息。" } as T;
     case "image_save":
       return { ok: true, path: "/tmp/朋友圈配图/示例.png", dir: "/tmp/朋友圈配图" } as T;
     case "reveal_file":

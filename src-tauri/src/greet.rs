@@ -974,18 +974,38 @@ pub async fn friend_diagnose(
 ) -> AppResult<Value> {
     use tauri::Manager;
 
-    let targets: Vec<(String, String, String, String)> = {
+    // 只挑「还没诊断过」的人，每批 25 个；点多次会继续往下走
+    let (targets, remaining, skipped_done) = {
         let st = app.state::<GreetStore>();
         let d = st.0.lock().unwrap();
-        d.friends
+        let pool: Vec<&Friend> = d.friends
             .iter()
-            .filter(|f| ids.is_empty() || ids.contains(&f.id))
+            .filter(|f| {
+                if !ids.is_empty() {
+                    ids.contains(&f.id)
+                } else {
+                    f.stage.trim().is_empty() && f.enabled
+                }
+            })
+            .collect();
+        let total = pool.len();
+        let batch: Vec<(String, String, String, String)> = pool
+            .iter()
+            .take(25)
             .map(|f| (f.id.clone(), f.name.clone(), f.tags.first().cloned().unwrap_or_default(), f.note.clone()))
-            .take(60)
-            .collect()
+            .collect();
+        let left = total.saturating_sub(batch.len());
+        (batch, left, d.friends.iter().filter(|f| !f.stage.trim().is_empty()).count())
     };
     if targets.is_empty() {
-        return Err(AppError::Message("没有可诊断的联系人".into()));
+        return Ok(serde_json::json!({
+            "ok": true,
+            "updated": 0,
+            "items": [],
+            "remaining": 0,
+            "diagnosedTotal": skipped_done,
+            "message": "所有联系人都已诊断完",
+        }));
     }
 
     let list = targets
@@ -1047,7 +1067,13 @@ pub async fn friend_diagnose(
         })
     }).collect();
 
-    Ok(serde_json::json!({ "ok": true, "updated": updated, "items": items }))
+    Ok(serde_json::json!({
+        "ok": true,
+        "updated": updated,
+        "items": items,
+        "remaining": remaining,
+        "diagnosedTotal": skipped_done + updated,
+    }))
 }
 
 /// 今日作战清单：把「该跟进」和「该推进」汇总成一张待办

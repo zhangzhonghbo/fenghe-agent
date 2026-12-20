@@ -13,6 +13,7 @@ mod replyassist;
 mod wechat;
 mod localmodel;
 mod objection;
+mod assistant;
 mod content;
 mod creatorhub;
 mod greet;
@@ -328,6 +329,7 @@ pub fn run() {
             group::group_post,
             group::moments_plan,
             group::image_generate,
+            assistant::assistant_ask,
             group::image_save,
             group::reveal_file,
             wechat::app_platform,

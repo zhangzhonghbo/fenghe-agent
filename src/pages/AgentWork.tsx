@@ -103,11 +103,21 @@ function StageBoard() {
   const undiagnosed = rows.find((r) => r.stage === "")?.count ?? 0;
   const total = rows.reduce((n, r) => n + r.count, 0);
 
+  const [progress, setProgress] = useState("");
+
   async function diagnose() {
     setBusy(true);
+    let done = 0;
     try {
-      const r = await api.friendDiagnose([]);
-      toast("ok", `诊断完成，更新 ${r.updated} 位`);
+      // 循环批量：每次后端只处理 25 个未诊断的，直到 remaining = 0
+      for (let i = 0; i < 40; i++) {
+        const r = await api.friendDiagnose([]);
+        done += r.updated ?? 0;
+        setProgress(`已诊断 ${done} 位${r.remaining ? `，还剩 ${r.remaining} 位…` : ""}`);
+        if (!r.remaining || (r.updated ?? 0) === 0) break;
+      }
+      toast("ok", `诊断完成，共更新 ${done} 位`);
+      setProgress("");
       load();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -125,7 +135,7 @@ function StageBoard() {
             className="ml-auto flex items-center gap-1.5 rounded-lg"
             style={{ padding: "6px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: busy ? 0.6 : 1 }}>
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
-            {busy ? "诊断中…" : "开始诊断"}
+            {busy ? (progress || "诊断中…") : undiagnosed > 0 ? `诊断剩余 ${undiagnosed} 位` : "全部已诊断"}
           </button>
         </div>
 
