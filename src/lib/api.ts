@@ -238,6 +238,20 @@ export const api = {
       weeklyMax: number;
     }>("greet_pending"),
   greetMark: (id: string) => call<{ ok: boolean }>("greet_mark", { id }),
+  // ===== 通讯录 =====
+  wxOpenContacts: () => call<{ ok: boolean }>("wx_open_contacts"),
+  wxContacts: () => call<{ ok: boolean; contacts: { name: string }[] }>("wx_contacts"),
+  wxContactsScroll: (notches?: number) =>
+    call<{ ok: boolean; contacts: { name: string }[] }>("wx_contacts_scroll", { notches: notches ?? 6 }),
+  wxContactsExtractAll: () =>
+    call<{ ok: boolean; count: number; contacts: string[] }>("wx_contacts_extract_all"),
+  friendClassify: (names: string[]) =>
+    call<{ ok: boolean; items: { name: string; category: string; industry: string; honorific: string; relation: string; note: string }[] }>(
+      "friend_classify", { names }),
+  friendImportClassified: (items: Record<string, unknown>[]) =>
+    call<{ ok: boolean; added: number; updated: number; total: number }>("friend_import_classified", { items }),
+  friendByCategory: () =>
+    call<{ ok: boolean; groups: Record<string, unknown[]> }>("friend_by_category"),
   greetSend: (id: string, text: string) =>
     call<{ ok: boolean; needOpen?: boolean; honorific?: string; chatTitle?: string; currentChat?: string; message: string }>(
       "greet_send", { id, text }),

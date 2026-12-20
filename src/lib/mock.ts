@@ -415,6 +415,26 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
     // ===== 微信客服 =====
     case "app_platform":
       return { os: "macos", arch: "arm64", canReadWeChat: true } as T;
+    case "wx_contacts_extract_all":
+      return { ok: true, count: 8, contacts: ["程峰","城郊小院@李响","程汽车荣威","承泰+刚武酒","诚信税务","陈语【华企联合会主席】","崔泽娜｜童年一课","大陈通州开店"] } as T;
+    case "wx_contacts":
+    case "wx_contacts_scroll":
+      return { ok: true, contacts: [{ name: "程峰" }] } as T;
+    case "wx_open_contacts":
+      return { ok: true } as T;
+    case "friend_classify":
+      return { ok: true, items: [
+        { name: "程峰", category: "朋友", industry: "", honorific: "", relation: "friend", note: "普通姓名，推测为朋友" },
+        { name: "城郊小院@李响", category: "服务商", industry: "餐饮住宿", honorific: "李总", relation: "formal", note: "场所联系人" },
+        { name: "程汽车荣威", category: "服务商", industry: "汽车销售", honorific: "", relation: "friend", note: "汽车经销商" },
+        { name: "承泰+刚武酒", category: "客户", industry: "酒类代理", honorific: "", relation: "formal", note: "酒类合作商" },
+        { name: "诚信税务", category: "服务商", industry: "财税咨询", honorific: "", relation: "formal", note: "代理记账" },
+        { name: "陈语【华企联合会主席】", category: "同行", industry: "企业协会", honorific: "陈主席", relation: "formal", note: "商会主席" },
+        { name: "崔泽娜｜童年一课", category: "服务商", industry: "教育培训", honorific: "崔老师", relation: "female", note: "教育机构老师" },
+        { name: "大陈通州开店", category: "客户", industry: "门店经营", honorific: "大陈", relation: "peer", note: "通州开店" },
+      ] } as T;
+    case "friend_import_classified":
+      return { ok: true, added: 8, updated: 0, total: 8 } as T;
     case "greet_send":
       return { ok: true, chatTitle: "李姐 · 餐饮连锁", message: "已发送给「李姐 · 餐饮连锁」" } as T;
     case "today_event":

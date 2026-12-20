@@ -166,7 +166,7 @@ pub fn run_bridge_public(lock: &Arc<Mutex<()>>, args: &[String], timeout_secs: u
 }
 
 /// 带参数调用桥接（用于 scroll 这类需要传参的命令）
-fn run_bridge2(lock: &std::sync::Arc<std::sync::Mutex<()>>, cmd: &str, extra: Value, timeout_s: u64) -> AppResult<Value> {
+pub fn run_bridge2(lock: &std::sync::Arc<std::sync::Mutex<()>>, cmd: &str, extra: Value, timeout_s: u64) -> AppResult<Value> {
     let _g = lock.lock().map_err(|_| AppError::Message("桥接忙".into()))?;
     ensure_daemon()?;
     let (in_dir, out_dir) = bridge_dirs();
@@ -259,6 +259,110 @@ pub async fn wx_chats(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
     let a = lock.0.clone();
     tauri::async_runtime::spawn_blocking(move || run_bridge(&a, &["list".into()], 20))
         .await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
+/// 切到微信「通讯录」界面（坐标点击，AXPress 对自绘按钮无效）
+#[tauri::command]
+pub async fn wx_open_contacts(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_bridge2(&a, "axclick", serde_json::json!({ "title": "通讯录" }), 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
+/// 读通讯录当前可见的联系人
+#[tauri::command]
+pub async fn wx_contacts(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run_bridge2(&a, "contacts", serde_json::json!({}), 20))
+        .await
+        .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
+/// 通讯录翻页（滚动后重新读取）
+#[tauri::command]
+pub async fn wx_contacts_scroll(
+    lock: tauri::State<'_, WxLock>,
+    notches: Option<i32>,
+) -> AppResult<Value> {
+    let a = lock.0.clone();
+    let n = notches.unwrap_or(6).clamp(-40, 40);
+    tauri::async_runtime::spawn_blocking(move || {
+        run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": n }), 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
+/// 全量提取通讯录：切到通讯录 → 反复读取+滚动 → 去重
+/// 会占用微信窗口约 1-3 分钟（滚动过程微信窗口在前台）
+#[tauri::command]
+pub async fn wx_contacts_extract_all(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, WxLock>,
+) -> AppResult<Value> {
+    let a = lock.0.clone();
+    let app2 = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        let emit = |level: &str, msg: &str, extra: serde_json::Value| {
+            let mut v = serde_json::json!({ "level": level, "message": msg });
+            if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+                for (k, val) in e { o.insert(k.clone(), val.clone()); }
+            }
+            let _ = tauri::Emitter::emit(&app2, "contacts-progress", v);
+        };
+
+        emit("info", "正在切换到通讯录…", serde_json::json!({ "count": 0 }));
+        run_bridge2(&a, "axclick", serde_json::json!({ "title": "通讯录" }), 20)?;
+        std::thread::sleep(std::time::Duration::from_millis(900));
+
+        let mut all: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut idle_rounds = 0;
+
+        for round in 0..150 {
+            let r = run_bridge2(&a, "contacts", serde_json::json!({}), 20);
+            let names: Vec<String> = r.ok()
+                .and_then(|v| v.get("contacts").and_then(|c| c.as_array()).cloned())
+                .map(|arr| arr.iter().filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
+                .unwrap_or_default();
+
+            let mut added = 0;
+            for n in names {
+                let t = n.trim().to_string();
+                if t.is_empty() { continue; }
+                if seen.insert(t.clone()) { all.push(t); added += 1; }
+            }
+
+            emit("info", &format!("已提取 {} 位联系人…", all.len()),
+                 serde_json::json!({ "count": all.len() }));
+
+            if added == 0 {
+                idle_rounds += 1;
+                if idle_rounds >= 3 { break; }
+            } else {
+                idle_rounds = 0;
+            }
+
+            let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": 6 }), 20);
+            std::thread::sleep(std::time::Duration::from_millis(260));
+            let _ = round;
+        }
+
+        emit("done", &format!("提取完成，共 {} 位", all.len()),
+             serde_json::json!({ "count": all.len() }));
+
+        Ok(serde_json::json!({
+            "ok": true,
+            "count": all.len(),
+            "contacts": all,
+        }))
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
 /// 会话翻页：向下滚动微信会话列表后重新读取（notches>0 向下，<0 向上）

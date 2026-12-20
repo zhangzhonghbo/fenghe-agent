@@ -620,6 +620,132 @@ pub async fn greet_suggest(
     }))
 }
 
+/// AI 自动分类通讯录：从名字推断 类别 / 行业 / 关系类型 / 尊称
+#[tauri::command]
+pub async fn friend_classify(
+    app: tauri::AppHandle,
+    names: Vec<String>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    if names.is_empty() {
+        return Err(AppError::Message("没有要分类的联系人".into()));
+    }
+
+    // 分批，每批 30 个，避免单次输出过长
+    let mut result: Vec<Value> = Vec::new();
+    for chunk in names.chunks(30) {
+        let list = chunk.join("\n");
+        let system = "你是微信通讯录整理助手。根据联系人备注名，推断这个人的身份。\n\
+            只输出 JSON 数组，每个元素对应一个输入，顺序一致，不要其他文字。\n\
+            字段说明：\n\
+            - name：原样返回\n\
+            - category：从 [客户, 同行, 朋友, 家人, 服务商, 其他] 里选一个\n\
+                客户=在谈或有业务往来；同行=同业伙伴；朋友=纯社交；\n\
+                家人=亲属；服务商=快递/外卖/中介/保险/维修等；其他=判断不了\n\
+            - industry：行业或职业，10 字以内，判断不了就空字符串\n\
+            - honorific：合适的称呼，例如 王总/李姐/陈律师；\n\
+                能从「总、哥、姐、老师、律师、经理、工」等后缀推出来的就用；\n\
+                推不出来就留空字符串，不要硬编\n\
+            - relation：语气对象，从 [friend, elder, peer, female, formal] 里选一个\n\
+                formal=客户或领导；elder=明显是长辈；female=可判断为女性；\n\
+                peer=平辈兄弟；friend=普通朋友\n\
+            - note：一句话备注，20 字以内，写你推断的依据，例如「律所，王小磊」\n\n\
+            输出示例：\n\
+            [{\"name\":\"北京环赢律所李文娟\",\"category\":\"客户\",\"industry\":\"律所\",\"honorific\":\"李律师\",\"relation\":\"formal\",\"note\":\"律所客户\"}]";
+
+        let settings_state = app.state::<crate::store::SettingsStore>();
+        let settings = settings_state.0.lock().unwrap().clone();
+        let outcome = crate::llm::complete(&settings, &[
+            crate::llm::LlmMessage::system(system.to_string()),
+            crate::llm::LlmMessage::user(format!("待分类的联系人：\n{list}")),
+        ], None).await?;
+
+        let raw = outcome.content;
+        let arr = {
+            let t = raw.trim();
+            if let (Some(a), Some(b)) = (t.find('['), t.rfind(']')) { &t[a..=b] } else { t }
+        };
+        if let Ok(v) = serde_json::from_str::<Vec<Value>>(arr) {
+            for item in v {
+                let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                if name.is_empty() { continue; }
+                result.push(serde_json::json!({
+                    "name": name,
+                    "category": item.get("category").and_then(|x| x.as_str()).unwrap_or("其他"),
+                    "industry": item.get("industry").and_then(|x| x.as_str()).unwrap_or(""),
+                    "honorific": item.get("honorific").and_then(|x| x.as_str()).unwrap_or(""),
+                    "relation": item.get("relation").and_then(|x| x.as_str()).unwrap_or("friend"),
+                    "note": item.get("note").and_then(|x| x.as_str()).unwrap_or(""),
+                }));
+            }
+        }
+    }
+
+    Ok(serde_json::json!({ "ok": true, "items": result }))
+}
+
+/// 批量把分类结果写入朋友表（不存在的新增）
+#[tauri::command]
+pub fn friend_import_classified(
+    store: tauri::State<'_, GreetStore>,
+    items: Vec<Value>,
+) -> AppResult<Value> {
+    let mut d = store.0.lock().unwrap();
+    let mut added = 0;
+    let mut updated = 0;
+
+    for it in items {
+        let name = it.get("name").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if name.is_empty() { continue; }
+        let honorific = it.get("honorific").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let industry = it.get("industry").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let category = it.get("category").and_then(|x| x.as_str()).unwrap_or("其他").trim().to_string();
+        let relation = it.get("relation").and_then(|x| x.as_str()).unwrap_or("friend").trim().to_string();
+        let note = it.get("note").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+
+        let tags = vec![category.clone()];
+        let note_final = if industry.is_empty() { note } else if note.is_empty() { industry.clone() } else { format!("{industry}，{note}") };
+
+        if let Some(f) = d.friends.iter_mut().find(|x| x.name == name) {
+            if f.honorific.trim().is_empty() && !honorific.is_empty() { f.honorific = honorific; }
+            if !tags.is_empty() { f.tags = tags; }
+            if f.note.trim().is_empty() && !note_final.is_empty() { f.note = note_final; }
+            if !relation.is_empty() { f.tone_group = relation; }
+            updated += 1;
+        } else {
+            d.friends.push(Friend {
+                id: format!("fr-{}", uuid::Uuid::new_v4().simple()),
+                name: name.clone(),
+                honorific: if honorific.is_empty() { infer_honorific(&name).unwrap_or_default() } else { honorific },
+                tags,
+                note: note_final,
+                last_greet_at: String::new(),
+                tone_group: relation,
+                enabled: true,
+                created_at: now(),
+            });
+            added += 1;
+        }
+    }
+    save(&d)?;
+    Ok(serde_json::json!({ "ok": true, "added": added, "updated": updated, "total": d.friends.len() }))
+}
+
+/// 按类别筛选朋友（供界面分组）
+#[tauri::command]
+pub fn friend_by_category(store: tauri::State<'_, GreetStore>) -> AppResult<Value> {
+    let d = store.0.lock().unwrap();
+    let mut map: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+    for f in &d.friends {
+        let cat = f.tags.first().cloned().unwrap_or_else(|| "其他".into());
+        map.entry(cat).or_default().push(serde_json::json!({
+            "id": f.id, "name": f.name, "honorific": f.honorific, "note": f.note,
+        }));
+    }
+    Ok(serde_json::json!({ "ok": true, "groups": map }))
+}
+
 /// 启动每日提醒调度（精简版也要跑）
 pub fn spawn_reminder(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
