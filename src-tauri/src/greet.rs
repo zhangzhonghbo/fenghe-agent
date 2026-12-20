@@ -412,8 +412,8 @@ pub async fn greet_send(
         return Err(AppError::Message("问候内容为空".into()));
     }
 
-    // 取朋友信息
-    let (name, honorific) = {
+    // 取朋友信息 + 防重复发送（一个人一天只发一条）
+    let (name, honorific, already_today) = {
         let st = app.state::<GreetStore>();
         let d = st.0.lock().unwrap();
         let f = d.friends.iter().find(|x| x.id == id).cloned()
@@ -421,8 +421,20 @@ pub async fn greet_send(
         let h = if f.honorific.trim().is_empty() {
             infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
         } else { f.honorific.clone() };
-        (f.name, h)
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let already = f.last_greet_at.len() >= 10 && f.last_greet_at.starts_with(&today);
+        (f.name, h, already)
     };
+
+    if already_today {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "needOpen": false,
+            "alreadySent": true,
+            "honorific": honorific,
+            "message": format!("今天已经问候过「{}」了。同一个人一天只发一条，避免打扰。", honorific),
+        }));
+    }
 
     // 1) 先尝试在会话列表里打开他
     let a = lock.0.clone();
@@ -596,7 +608,7 @@ pub async fn greet_suggest(
         crate::llm::LlmMessage::user(format!("给「{honorific}」写问候")),
     ], None).await?;
 
-    let cands = crate::replyassist::parse_candidates_pub(&outcome.content);
+    let cands = crate::replyassist::parse_titled_pub(&outcome.content, &["应景", "承接", "关心"]);
     if cands.is_empty() {
         return Err(AppError::Message("没有生成出问候，请重试".into()));
     }

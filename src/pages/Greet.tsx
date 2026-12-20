@@ -125,7 +125,9 @@ export default function Greet() {
       if (r.ok) {
         setSendState((m) => ({ ...m, [f.id]: "ok" }));
         setDone((m) => ({ ...m, [f.id]: true }));
-        toast("ok", r.message || "已发送");
+        // 发出去一条后，另外两条立即作废——同一个人只发一条
+        setGreets((m) => { const n = { ...m }; delete n[f.id]; return n; });
+        toast("ok", r.message || "已发送（另外两条已作废）");
         loadAll();
       } else {
         setSendState((m) => ({ ...m, [f.id]: "fail" }));
@@ -306,6 +308,12 @@ export default function Greet() {
                   </button>
                 )}
               </div>
+
+              {pending.length > 0 && (
+                <p style={{ fontSize: 10.5, color: "var(--faint)", marginBottom: 8, lineHeight: 1.7 }}>
+                  三条是三种说法，<b style={{ color: "var(--text-dim)" }}>选一条发送</b>即可；发出去后另外两条自动作废，同一个人一天只发一条。
+                </p>
+              )}
 
               {pending.length === 0 && (
                 <div className="rounded-xl py-14 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>

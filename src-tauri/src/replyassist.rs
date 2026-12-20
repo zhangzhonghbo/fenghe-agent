@@ -102,6 +102,49 @@ fn build_system_prompt(scene: &str, kb_block: &str) -> String {
 }
 
 /// 供其它模块复用的公开解析入口
+/// 通用解析：按调用方给出的标签列表切分（问候用「应景/承接/关心」）
+pub fn parse_titled_pub(raw: &str, tones: &[&str]) -> Vec<ReplyCandidate> {
+    parse_titled(raw, tones)
+}
+
+fn parse_titled(raw: &str, tones: &[&str]) -> Vec<ReplyCandidate> {
+    let mut marks: Vec<(usize, usize, &str)> = Vec::new();
+    for tone in tones {
+        let marker = format!("【{}】", tone);
+        let mut from = 0;
+        while let Some(p) = raw[from..].find(&marker) {
+            let abs = from + p;
+            marks.push((abs, abs + marker.len(), tone));
+            from = abs + marker.len();
+        }
+    }
+    if marks.is_empty() {
+        // 模型没按标签输出 → 整段当第一条，绝不把多条合并成一条
+        let t = raw.trim();
+        if !t.is_empty() {
+            return vec![ReplyCandidate {
+                tone: tones.first().copied().unwrap_or("问候").to_string(),
+                text: t.to_string(),
+            }];
+        }
+        return Vec::new();
+    }
+    marks.sort_by_key(|m| m.0);
+    let mut out: Vec<ReplyCandidate> = Vec::new();
+    for (i, (_s, e, tone)) in marks.iter().enumerate() {
+        let end = marks.get(i + 1).map(|m| m.0).unwrap_or(raw.len());
+        let text = raw[*e..end]
+            .trim()
+            .trim_matches(|c: char| c == '\n' || c == '\r' || c == ' ' || c == '"' || c == '「' || c == '」')
+            .to_string();
+        if !text.is_empty() {
+            out.push(ReplyCandidate { tone: tone.to_string(), text });
+        }
+    }
+    out.sort_by_key(|c| tones.iter().position(|t| *t == c.tone).unwrap_or(99));
+    out
+}
+
 pub fn parse_candidates_pub(raw: &str) -> Vec<ReplyCandidate> {
     parse_candidates(raw)
 }
@@ -275,5 +318,38 @@ mod tests {
     #[test]
     fn test_parse_empty() {
         assert!(parse_candidates("   ").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod titled_tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_titled_three_sections() {
+        let raw = "【应景】\n李姐，降温了注意保暖\n【承接】\n新店谈得咋样\n【关心】\n餐饮忙，别太累";
+        let got = parse_titled(raw, &["应景", "承接", "关心"]);
+        assert_eq!(got.len(), 3, "必须切成 3 条");
+        assert_eq!(got[0].tone, "应景");
+        assert_eq!(got[0].text, "李姐，降温了注意保暖");
+        assert_eq!(got[1].tone, "承接");
+        assert_eq!(got[1].text, "新店谈得咋样");
+        assert_eq!(got[2].tone, "关心");
+    }
+
+    #[test]
+    fn test_parse_titled_partial() {
+        let raw = "【应景】\n李姐，降温了";
+        let got = parse_titled(raw, &["应景", "承接", "关心"]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].tone, "应景");
+    }
+
+    #[test]
+    fn test_parse_titled_no_markers_falls_back() {
+        let raw = "李姐，降温了注意保暖";
+        let got = parse_titled(raw, &["应景", "承接", "关心"]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].text, "李姐，降温了注意保暖");
     }
 }
