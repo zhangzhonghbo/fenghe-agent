@@ -311,6 +311,7 @@ pub fn run() {
             greet::greet_pending,
             greet::greet_mark,
             greet::greet_suggest,
+            greet::greet_send,
             wechat::app_platform,
             wechat::wx_send,
             wechat::wx_auto_stop,

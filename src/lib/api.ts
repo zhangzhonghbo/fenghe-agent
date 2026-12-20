@@ -238,6 +238,11 @@ export const api = {
       weeklyMax: number;
     }>("greet_pending"),
   greetMark: (id: string) => call<{ ok: boolean }>("greet_mark", { id }),
+  greetSend: (id: string, text: string) =>
+    call<{ ok: boolean; needOpen?: boolean; honorific?: string; chatTitle?: string; currentChat?: string; message: string }>(
+      "greet_send", { id, text }),
+  todayEvent: () =>
+    call<{ ok: boolean; today: string; events: { name: string; kind: string; date: string; daysAway: number }[] }>("today_event"),
   greetSuggest: (id: string, style?: string) =>
     call<{ ok: boolean; honorific: string; candidates: { tone: string; text: string }[] }>(
       "greet_suggest", { id, style: style ?? null }),

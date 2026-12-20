@@ -415,6 +415,10 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
     // ===== 微信客服 =====
     case "app_platform":
       return { os: "macos", arch: "arm64", canReadWeChat: true } as T;
+    case "greet_send":
+      return { ok: true, chatTitle: "李姐 · 餐饮连锁", message: "已发送给「李姐 · 餐饮连锁」" } as T;
+    case "today_event":
+      return { ok: true, today: "2026-12-20", events: [{ name: "冬至", kind: "term", date: "12-21", daysAway: 1 }] } as T;
     case "greet_pending":
       return { ok: true, totalDue: 4, promptedToday: false, weekCount: 1, weeklyMax: 3, pending: [
         { id: "f1", name: "李姐 · 餐饮连锁", honorific: "李姐", note: "餐饮连锁，上次说在开店", daysSince: 22, neverGreeted: false },
@@ -423,7 +427,7 @@ export function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): T {
       ] } as T;
     case "friend_list":
       return { ok: true, config: { enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3 }, friends: [
-        { id: "f1", name: "李姐 · 餐饮连锁", honorific: "李姐", tags: ["朋友"], note: "餐饮连锁", lastGreetAt: "2026-11-28T09:10:00+08:00", enabled: true },
+        { id: "f1", name: "李姐 · 餐饮连锁", honorific: "李姐", tags: ["朋友"], note: "餐饮连锁", lastGreetAt: "2026-11-28T09:10:00+08:00", enabled: true, toneGroup: "female" },
         { id: "f2", name: "王总 · 律所", honorific: "王总", tags: ["朋友"], note: "律所", lastGreetAt: "2026-12-05T09:10:00+08:00", enabled: true },
         { id: "f3", name: "尹東亮", honorific: "東亮", tags: ["朋友"], note: "", lastGreetAt: "", enabled: true },
       ] } as T;

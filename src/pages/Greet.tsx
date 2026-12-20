@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle, Calendar, Check, ChevronDown, Copy, Loader2, Plus, RefreshCw,
-  Settings2, Sparkles, Trash2, UserPlus, Users, X,
+  Send, Settings2, Sparkles, Trash2, UserPlus, Users, X,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { onEvent } from "../lib/events";
@@ -16,8 +16,16 @@ import { useToast } from "../components/UI";
 
 type Friend = {
   id: string; name: string; honorific: string; tags: string[];
-  note: string; lastGreetAt: string; enabled: boolean;
+  note: string; lastGreetAt: string; enabled: boolean; toneGroup?: string;
 };
+
+const TONE_GROUPS: { key: string; label: string; hint: string }[] = [
+  { key: "friend", label: "普通朋友", hint: "自然随意" },
+  { key: "elder", label: "长辈", hint: "尊称您、不玩笑" },
+  { key: "peer", label: "平辈兄弟", hint: "随意、可玩笑" },
+  { key: "female", label: "女性朋友", hint: "温和有分寸" },
+  { key: "formal", label: "正式客户", hint: "用您、稳" },
+];
 type Cfg = { enabled: boolean; time: string; intervalDays: number; dailyMax: number; weeklyMax: number };
 type Pending = {
   id: string; name: string; honorific: string; note: string;
@@ -40,6 +48,11 @@ export default function Greet() {
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState("");
   const [newName, setNewName] = useState("");
+  const [events, setEvents] = useState<{ name: string; kind: string; daysAway: number }[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importList, setImportList] = useState<{ name: string; selected: boolean }[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
+  const [sendState, setSendState] = useState<Record<string, "sending" | "ok" | "fail">>({});
 
   const loadAll = useCallback(async () => {
     try {
@@ -59,6 +72,7 @@ export default function Greet() {
   }, [toast]);
 
   useEffect(() => {
+    api.todayEvent().then((r) => setEvents(r.events ?? [])).catch(() => {});
     loadAll();
     let un: (() => void) | null = null;
     (async () => {
@@ -98,6 +112,52 @@ export default function Greet() {
       await api.greetMark(f.id);
       setDone((m) => ({ ...m, [f.id]: true }));
       toast("ok", `已记录：问候了 ${f.honorific || f.name}`);
+      loadAll();
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function sendGreet(f: Pending, text: string) {
+    setSendState((m) => ({ ...m, [f.id]: "sending" }));
+    try {
+      const r = await api.greetSend(f.id, text);
+      if (r.ok) {
+        setSendState((m) => ({ ...m, [f.id]: "ok" }));
+        setDone((m) => ({ ...m, [f.id]: true }));
+        toast("ok", r.message || "已发送");
+        loadAll();
+      } else {
+        setSendState((m) => ({ ...m, [f.id]: "fail" }));
+        toast("error", r.message || "发送失败");
+      }
+    } catch (e) {
+      setSendState((m) => ({ ...m, [f.id]: "fail" }));
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function openImport() {
+    setImportBusy(true);
+    try {
+      const r = await api.wxChats();
+      const exist = new Set(friends.map((f) => f.name));
+      setImportList((r.chats ?? []).map((c) => ({ name: c.name, selected: !exist.has(c.name) })));
+      setImportOpen(true);
+    } catch (e) {
+      toast("error", "读不到会话列表：请确认微信已打开并授权");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function doImport() {
+    const names = importList.filter((x) => x.selected).map((x) => x.name);
+    if (names.length === 0) { setImportOpen(false); return; }
+    try {
+      const r = await api.friendImport(names);
+      toast("ok", `导入 ${r.added} 位朋友`);
+      setImportOpen(false);
       loadAll();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
@@ -152,6 +212,73 @@ export default function Greet() {
           ——自动群发会被微信判定营销号。复制出去自己发，安全。
         </span>
       </div>
+
+      {/* 今日节日/节气 */}
+      {events.length > 0 && (
+        <div className="flex items-center gap-2 px-5 py-2 shrink-0"
+          style={{ background: "var(--accent-soft)", borderBottom: "1px solid var(--accent-line)" }}>
+          <Calendar size={12} style={{ color: "var(--accent)" }} />
+          <span style={{ fontSize: 11.5, color: "var(--accent)", fontWeight: 600 }}>
+            {events[0].daysAway === 0 ? `今天是 ${events[0].name}` :
+             events[0].daysAway === 1 ? `明天是 ${events[0].name}` :
+             events[0].daysAway === 2 ? `后天是 ${events[0].name}` :
+             `${events[0].name} 刚过`}
+          </span>
+          <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+            生成问候时会自动带一句，不生硬
+          </span>
+        </div>
+      )}
+
+      {/* 批量导入弹窗 */}
+      {importOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6"
+          style={{ background: "rgba(10,12,20,.45)" }} onClick={() => setImportOpen(false)}>
+          <div className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-2xl"
+            style={{ background: "var(--surface)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 px-5 py-3" style={{ borderBottom: "1px solid var(--line)" }}>
+              <Users size={14} style={{ color: "var(--accent)" }} />
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>从微信会话导入朋友</span>
+              <button onClick={() => setImportOpen(false)} className="ml-auto" style={{ color: "var(--faint)" }}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="px-5 py-2" style={{ borderBottom: "1px solid var(--line)", background: "var(--surface-2)" }}>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                只列出微信当前读到的会话（约 10-15 个）。要更多请先在微信里往下滚，再回「微信回复」点刷新。
+              </span>
+            </div>
+            <div className="flex-1 overflow-y-auto px-3 py-2">
+              {importList.length === 0 ? (
+                <p style={{ fontSize: 12, color: "var(--faint)", textAlign: "center", padding: "20px 0" }}>
+                  没有读到会话
+                </p>
+              ) : (
+                importList.map((it, i) => (
+                  <label key={it.name} className="flex items-center gap-2.5 rounded-lg px-2 py-2"
+                    style={{ cursor: "pointer" }}>
+                    <input type="checkbox" checked={it.selected}
+                      onChange={(e) => setImportList((l) => l.map((x, j) => j === i ? { ...x, selected: e.target.checked } : x))}
+                      style={{ accentColor: "var(--accent)", width: 15, height: 15 }} />
+                    <span style={{ fontSize: 12.5, color: "var(--text)" }}>{it.name}</span>
+                  </label>
+                ))
+              )}
+            </div>
+            <div className="flex items-center gap-2 px-5 py-3" style={{ borderTop: "1px solid var(--line)", background: "var(--surface-2)" }}>
+              <button onClick={() => setImportList((l) => l.map((x) => ({ ...x, selected: true })))}
+                style={{ fontSize: 11.5, color: "var(--accent)" }}>全选</button>
+              <span style={{ fontSize: 11, color: "var(--faint)" }}>
+                已选 {importList.filter((x) => x.selected).length}
+              </span>
+              <button onClick={doImport} className="ml-auto flex items-center gap-1 rounded-lg"
+                style={{ padding: "6px 16px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+                <Check size={11} /> 导入
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto" style={{ maxWidth: 820 }}>
@@ -236,6 +363,16 @@ export default function Greet() {
                         )}
                       </div>
 
+                      {sendState[f.id] === "fail" && (
+                        <div className="mx-4 mb-2 flex items-start gap-1.5 rounded-lg px-2.5 py-2"
+                          style={{ background: "rgba(217,138,0,.08)", border: "1px solid rgba(217,138,0,.25)" }}>
+                          <AlertCircle size={11} style={{ color: "var(--warn)", marginTop: 1, flexShrink: 0 }} />
+                          <span style={{ fontSize: 11, lineHeight: 1.7, color: "var(--text-dim)" }}>
+                            没找到「{f.honorific || f.name}」的会话。请在微信里搜索打开和他的对话，再点「发送」。
+                          </span>
+                        </div>
+                      )}
+
                       {/* 候选 */}
                       {list && list.length > 0 && !isDone && (
                         <div className="px-4 pb-3 flex flex-col gap-2" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
@@ -247,11 +384,21 @@ export default function Greet() {
                                 {STYLE_LABEL[c.tone] ?? c.tone}
                               </span>
                               <p style={{ flex: 1, fontSize: 12.5, lineHeight: 1.7, color: "var(--text)" }}>{c.text}</p>
-                              <button onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制，去微信粘贴发送"); }}
-                                className="flex items-center gap-1 rounded shrink-0"
-                                style={{ padding: "4px 10px", fontSize: 11, background: "var(--accent)", color: "#fff" }}>
-                                <Copy size={10} /> 复制
-                              </button>
+                              <div className="flex flex-col gap-1 shrink-0">
+                                <button
+                                  onClick={() => sendGreet(f, c.text)}
+                                  disabled={sendState[f.id] === "sending"}
+                                  className="flex items-center gap-1 rounded"
+                                  style={{ padding: "4px 11px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff", opacity: sendState[f.id] === "sending" ? 0.6 : 1 }}>
+                                  {sendState[f.id] === "sending" ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
+                                  发送
+                                </button>
+                                <button onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制"); }}
+                                  className="flex items-center justify-center gap-1 rounded"
+                                  style={{ padding: "3px 8px", fontSize: 10, border: "1px solid var(--line)", color: "var(--muted)" }}>
+                                  <Copy size={9} /> 复制
+                                </button>
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -275,6 +422,12 @@ export default function Greet() {
                     placeholder="添加朋友：填微信备注名，例如「王总-律所」"
                     style={{ flex: 1, padding: "7px 0", fontSize: 12, background: "transparent", border: "none", outline: "none", color: "var(--text)" }} />
                 </div>
+                <button onClick={openImport} disabled={importBusy}
+                  className="flex items-center gap-1 rounded-lg"
+                  style={{ padding: "7px 12px", fontSize: 12, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                  {importBusy ? <Loader2 size={12} className="animate-spin" /> : <Users size={12} />}
+                  从会话导入
+                </button>
                 <button onClick={addFriend} disabled={!newName.trim()}
                   className="flex items-center gap-1 rounded-lg"
                   style={{ padding: "7px 14px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: newName.trim() ? 1 : 0.45 }}>
@@ -402,12 +555,13 @@ function FriendEditor({ friend, onSaved, onDeleted, toast }: {
 }) {
   const [honorific, setHonorific] = useState(friend.honorific);
   const [note, setNote] = useState(friend.note);
+  const [toneGroup, setToneGroup] = useState(friend.toneGroup || "friend");
   const [saving, setSaving] = useState(false);
 
   async function save() {
     setSaving(true);
     try {
-      await api.friendSave({ ...friend, honorific, note });
+      await api.friendSave({ ...friend, honorific, note, toneGroup });
       toast("ok", "已保存");
       onSaved();
     } catch (e) {
@@ -422,6 +576,24 @@ function FriendEditor({ friend, onSaved, onDeleted, toast }: {
         <input value={honorific} onChange={(e) => setHonorific(e.target.value)}
           placeholder="例如：王总 / 李哥 / 陈律师"
           style={{ width: "100%", padding: "6px 10px", fontSize: 12.5, borderRadius: 7, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+      </div>
+      <div className="mb-2">
+        <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>关系类型（决定说话语气）</label>
+        <div className="flex flex-wrap gap-1.5">
+          {TONE_GROUPS.map((g) => (
+            <button key={g.key} onClick={() => setToneGroup(g.key)}
+              title={g.hint}
+              className="rounded-lg"
+              style={{
+                padding: "4px 10px", fontSize: 11.5,
+                background: toneGroup === g.key ? "var(--accent)" : "var(--surface-2)",
+                color: toneGroup === g.key ? "#fff" : "var(--text-dim)",
+                border: `1px solid ${toneGroup === g.key ? "var(--accent)" : "var(--line)"}`,
+              }}>
+              {g.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="mb-2">
         <label style={{ fontSize: 11, color: "var(--muted)", display: "block", marginBottom: 4 }}>备注（行业 / 上次聊了什么，问候会更准）</label>

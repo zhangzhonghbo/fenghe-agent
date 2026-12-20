@@ -26,6 +26,9 @@ pub struct Friend {
     /// 上次问候时间（RFC3339，空=从未）
     #[serde(default)]
     pub last_greet_at: String,
+    /// 语气体裁：elder（长辈）/ peer（平辈）/ female（女性朋友）/ formal（正式客户）/ friend（普通朋友）
+    #[serde(default = "default_group")]
+    pub tone_group: String,
     /// 是否启用
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -34,6 +37,7 @@ pub struct Friend {
 }
 
 fn default_true() -> bool { true }
+fn default_group() -> String { "friend".into() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +115,97 @@ fn save(d: &GreetData) -> AppResult<()> {
     std::fs::create_dir_all(&dir).ok();
     std::fs::write(data_path(), serde_json::to_string_pretty(d)?)?;
     Ok(())
+}
+
+/// 不同人群的语气规则
+fn group_style(group: &str) -> &'static str {
+    match group {
+        "elder" => "对方是长辈或年纪比你大的人：用「您」，语气尊敬但不谄媚，别用网络词，别开玩笑，称呼后可以加一句关心身体的话。",
+        "peer" => "对方是平辈兄弟/姐妹：随便点，可以开玩笑，可以用「哈哈」「呗」，不用「您」。",
+        "female" => "对方是女性朋友：温和、有分寸，夸赞要落在具体事情上（别夸外貌），不要暧昧，不要过度热情。",
+        "formal" => "对方是正式客户或领导：用「您」，用词稳，不用表情符号，不套近乎，但要有人情味，别写成公文。",
+        "friend" => "普通朋友：像平时聊天一样，自然随意，不用「您」。",
+        _ => "普通朋友：像平时聊天一样，自然随意。",
+    }
+}
+
+/// 节日 / 节气表（2026 年，按公历月日）
+/// 说明：节气日期按 2026 年核实；其他年份需更新本表。
+const EVENTS: &[(u32, u32, &str, &str)] = &[
+    // 公历节日（每年不变）
+    (1, 1, "元旦", "festival"),
+    (2, 14, "情人节", "festival"),
+    (3, 8, "妇女节", "festival"),
+    (5, 1, "劳动节", "festival"),
+    (5, 4, "青年节", "festival"),
+    (6, 1, "儿童节", "festival"),
+    (9, 10, "教师节", "festival"),
+    (10, 1, "国庆节", "festival"),
+    (12, 24, "平安夜", "festival"),
+    (12, 25, "圣诞节", "festival"),
+    // 农历节日（2026 年）
+    (2, 17, "春节", "festival"),
+    (3, 3, "元宵节", "festival"),
+    (4, 5, "清明节", "festival"),
+    (6, 19, "端午节", "festival"),
+    (9, 25, "中秋节", "festival"),
+    (10, 29, "重阳节", "festival"),
+    // 二十四节气（2026 年核实值）
+    (1, 5, "小寒", "term"),
+    (1, 20, "大寒", "term"),
+    (2, 4, "立春", "term"),
+    (2, 19, "雨水", "term"),
+    (3, 5, "惊蛰", "term"),
+    (3, 20, "春分", "term"),
+    (4, 20, "谷雨", "term"),
+    (5, 5, "立夏", "term"),
+    (5, 21, "小满", "term"),
+    (6, 5, "芒种", "term"),
+    (6, 21, "夏至", "term"),
+    (7, 7, "小暑", "term"),
+    (7, 22, "大暑", "term"),
+    (8, 7, "立秋", "term"),
+    (8, 23, "处暑", "term"),
+    (9, 7, "白露", "term"),
+    (9, 23, "秋分", "term"),
+    (10, 8, "寒露", "term"),
+    (10, 23, "霜降", "term"),
+    (11, 7, "立冬", "term"),
+    (11, 22, "小雪", "term"),
+    (12, 7, "大雪", "term"),
+    (12, 21, "冬至", "term"),
+];
+
+/// 今天是什么节日/节气（今天及前后 1 天都算「临近」，便于提前问候）
+#[tauri::command]
+pub fn today_event() -> AppResult<Value> {
+    let today = chrono::Local::now().date_naive();
+    let (m, d) = (
+        chrono::Datelike::month(&today) as u32,
+        chrono::Datelike::day(&today) as u32,
+    );
+    let mut hits: Vec<Value> = Vec::new();
+    for (em, ed, name, kind) in EVENTS {
+        // 计算与今天的日期差（按同一年比较）
+        let target = chrono::NaiveDate::from_ymd_opt(chrono::Datelike::year(&today), *em, *ed);
+        if let Some(t) = target {
+            let diff = (t - today).num_days();
+            if (-1..=2).contains(&diff) {
+                hits.push(serde_json::json!({
+                    "name": name,
+                    "kind": kind,
+                    "date": format!("{:02}-{:02}", em, ed),
+                    "daysAway": diff,
+                }));
+            }
+        }
+    }
+    hits.sort_by_key(|v| v["daysAway"].as_i64().unwrap_or(9));
+    Ok(serde_json::json!({
+        "ok": true,
+        "today": today.format("%Y-%m-%d").to_string(),
+        "events": hits,
+    }))
 }
 
 /// 从备注名推断尊称：取最后一个尊称后缀 + 它前面一个字
@@ -217,6 +312,7 @@ pub fn friend_import(
             tags: vec!["朋友".into()],
             note: String::new(),
             last_greet_at: String::new(),
+            tone_group: default_group(),
             enabled: true,
             created_at: now(),
         });
@@ -299,6 +395,123 @@ pub fn greet_mark(
     Ok(serde_json::json!({ "ok": true }))
 }
 
+/// 一键发送：自动打开与该朋友的会话，写入并发送
+/// 这是**用户点击触发**的半自动发送，不是定时群发。
+#[tauri::command]
+pub async fn greet_send(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, crate::wechat::WxLock>,
+    history: tauri::State<'_, crate::wechat::HistoryStore>,
+    id: String,
+    text: String,
+) -> AppResult<Value> {
+    use tauri::Manager;
+
+    let t = text.trim().to_string();
+    if t.is_empty() {
+        return Err(AppError::Message("问候内容为空".into()));
+    }
+
+    // 取朋友信息
+    let (name, honorific) = {
+        let st = app.state::<GreetStore>();
+        let d = st.0.lock().unwrap();
+        let f = d.friends.iter().find(|x| x.id == id).cloned()
+            .ok_or_else(|| AppError::Message("找不到该联系人".into()))?;
+        let h = if f.honorific.trim().is_empty() {
+            infer_honorific(&f.name).unwrap_or_else(|| f.name.clone())
+        } else { f.honorific.clone() };
+        (f.name, h)
+    };
+
+    // 1) 先尝试在会话列表里打开他
+    let a = lock.0.clone();
+    let name_for_select = name.clone();
+    let sel = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        let stamp = chrono::Local::now().timestamp_micros();
+        let p = std::env::temp_dir().join(format!("greetsel_{stamp}.txt"));
+        std::fs::write(&p, &name_for_select).map_err(|e| AppError::Message(format!("写临时文件: {e}")))?;
+        let r = crate::wechat::run_bridge_public(&a, &["select".into(), p.to_string_lossy().to_string()], 20);
+        let _ = std::fs::remove_file(&p);
+        r
+    }).await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+
+    let select_ok = sel.as_ref().map(|v| v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false)).unwrap_or(false);
+
+    if !select_ok {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "needOpen": true,
+            "honorific": honorific,
+            "message": format!("「{}」不在微信最近的会话里。请在微信搜索打开和他的对话，再点一次发送。", name),
+        }));
+    }
+
+    // 2) 确认右侧真的是这个人（防发错）
+    let a2 = lock.0.clone();
+    let cur = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        crate::wechat::run_bridge_public(&a2, &["current".into()], 15)
+    }).await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+
+    let cur_title = cur.as_ref().ok()
+        .and_then(|v| v.get("chatTitle").and_then(|t| t.as_str()).map(String::from))
+        .unwrap_or_default();
+
+    let same = !cur_title.is_empty() && (
+        cur_title == name
+        || cur_title.contains(name.trim())
+        || name.contains(cur_title.trim())
+        || (!honorific.is_empty() && cur_title.contains(&honorific))
+    );
+    if !same {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "needOpen": true,
+            "honorific": honorific,
+            "currentChat": cur_title,
+            "message": format!("没能切换到「{}」（当前是「{}」）。请在微信手动打开，再点发送。", name, cur_title),
+        }));
+    }
+
+    // 3) 发送
+    let a3 = lock.0.clone();
+    let t2 = t.clone();
+    let sent = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        let stamp = chrono::Local::now().timestamp_micros();
+        let p = std::env::temp_dir().join(format!("greetsend_{stamp}.txt"));
+        std::fs::write(&p, &t2).map_err(|e| AppError::Message(format!("写临时文件: {e}")))?;
+        let r = crate::wechat::run_bridge_public(&a3, &["send".into(), p.to_string_lossy().to_string()], 25);
+        let _ = std::fs::remove_file(&p);
+        r
+    }).await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+
+    if sent.is_err() {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "needOpen": false,
+            "message": "发送失败，请到微信确认",
+        }));
+    }
+
+    // 4) 记历史 + 标记已问候
+    crate::wechat::record_sent(&history, &name, &t, "问候");
+    {
+        let st = app.state::<GreetStore>();
+        let mut d = st.0.lock().unwrap();
+        if let Some(f) = d.friends.iter_mut().find(|x| x.id == id) {
+            f.last_greet_at = now();
+        }
+        let _ = save(&d);
+    }
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "honorific": honorific,
+        "chatTitle": cur_title,
+        "message": format!("已发送给「{}」", cur_title),
+    }))
+}
+
 /// 生成问候候选（3 条：应景 / 承接 / 关心）
 #[tauri::command]
 pub async fn greet_suggest(
@@ -326,6 +539,21 @@ pub async fn greet_suggest(
     let weekday = chrono::Local::now().format("%A").to_string();
     let gap = if days > 9000 { "很久没联系了".to_string() } else { format!("{days} 天没联系了") };
 
+    let group = if friend.tone_group.is_empty() { "friend".to_string() } else { friend.tone_group.clone() };
+    let group_rule = group_style(&group);
+
+    // 今天有什么节日/节气
+    let today_ev = {
+        let today = chrono::Local::now().date_naive();
+        let (m, d) = (chrono::Datelike::month(&today) as u32, chrono::Datelike::day(&today) as u32);
+        EVENTS.iter().find(|(em, ed, _, _)| *em == m && *ed == d)
+            .map(|(_, _, name, _)| name.to_string())
+    };
+    let event_hint = match &today_ev {
+        Some(n) => format!("今天是「{n}」，应景那条可以自然带一下，但不要生硬拜年式。"),
+        None => "今天没有特别节日，别硬编节日。".to_string(),
+    };
+
     let style_hint = match style.as_deref() {
         Some("festival") => "偏应景（节气/天气/节日）",
         Some("followup") => "偏承接（上次聊过的事）",
@@ -333,33 +561,33 @@ pub async fn greet_suggest(
         _ => "三条各一条：应景 / 承接 / 关心",
     };
 
-    let system = format!(
-        "你帮老板给朋友发微信问候。今天是 {today}（{weekday}）。\\n\\
-         对方：{honorific}（备注名：{name}）\\n\\
-         备注：{note}\\n\\
-         上次联系：{gap}\\n\\n\\
-         【本次风格】{style_hint}\\n\\n\\
-         【硬性规则，违反即失败】\\n\\
-         1. 必须称呼对方的尊称「{honorific}」，但只在一句话里用一次，不要每句都叫\\n\\
-         2. 不推销、不介绍产品、不提价格、不问「在吗」、不要求回复\\n\\
-         3. 不肉麻、不用「充满正能量」「元气满满」「愿你」这类词\\n\\
-         4. 每条 15-40 字，一句到两句\\n\\
-         5. 具体：要有时间、天气、节气、行业或上次的话题做锚点；没依据就不要编具体数字\\n\\
-         6. 允许省略主语、用语气词，像随手打的\\n\\n\\
-         {rules}\\n\\
-         【输出格式，严格照此】\\n\\
-         【应景】\\n（一句，结合今天的时间/天气/节气）\\n\\
-         【承接】\\n（一句，承接备注里上次的话题；备注为空就写最近可能忙的事）\\n\\
-         【关心】\\n（一句，结合对方行业或处境）",
-        today = today,
-        weekday = weekday,
-        honorific = honorific,
-        name = friend.name,
-        note = if friend.note.trim().is_empty() { "（无）" } else { friend.note.as_str() },
-        gap = gap,
-        style_hint = style_hint,
-        rules = crate::wechat::HUMAN_RULES,
-    );
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!("你帮老板给朋友发微信问候。今天是 {}（{}）。", today, weekday));
+    lines.push(format!("对方：{}（备注名：{}）", honorific, friend.name));
+    lines.push(format!("备注：{}", if friend.note.trim().is_empty() { "（无）" } else { friend.note.as_str() }));
+    lines.push(format!("上次联系：{}", gap));
+    lines.push(String::new());
+    lines.push(format!("【本次风格】{}", style_hint));
+    lines.push(format!("【对方身份】{}", group_rule));
+    lines.push(format!("【今日提示】{}", event_hint));
+    lines.push(String::new());
+    lines.push("【硬性规则，违反即失败】".into());
+    lines.push(format!("1. 必须称呼对方的尊称「{}」，但只在一句话里用一次，不要每句都叫", honorific));
+    lines.push("2. 不推销、不介绍产品、不提价格、不问「在吗」、不要求回复".into());
+    lines.push("3. 不肉麻、不用「充满正能量」「元气满满」「愿你」这类词".into());
+    lines.push("4. 每条 15-40 字，一句到两句".into());
+    lines.push("5. 具体：要有时间、天气、节气、行业或上次的话题做锚点；没依据就不要编具体数字".into());
+    lines.push("6. 允许省略主语、用语气词，像随手打的".into());
+    lines.push(String::new());
+    lines.push(crate::wechat::HUMAN_RULES.to_string());
+    lines.push("【输出格式，严格照此】".into());
+    lines.push("【应景】".into());
+    lines.push("（一句，结合今天的时间/天气/节气）".into());
+    lines.push("【承接】".into());
+    lines.push("（一句，承接备注里上次的话题；备注为空就写最近可能忙的事）".into());
+    lines.push("【关心】".into());
+    lines.push("（一句，结合对方行业或处境）".into());
+    let system = lines.join("\n");
 
     let settings_state = app.state::<crate::store::SettingsStore>();
     let settings = settings_state.0.lock().unwrap().clone();
