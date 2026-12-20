@@ -328,13 +328,7 @@ pub async fn wx_contacts_extract_all(
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
 
-        // 1 格最完整（实测 1412/1489 ≈ 95%），配合「内容变化才继续」的自适应等待
-        let mut all: Vec<String> = Vec::new();
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut prev: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut idle_rounds = 0;
-        let mut total_rows = 0usize;
-
+        // 多次 pass：不同步长采样能互补漏读。目标是尽量接近列表总行数。
         let read_names = |bridge: &std::sync::Arc<std::sync::Mutex<()>>| -> Vec<String> {
             let r = run_bridge2(bridge, "contacts", serde_json::json!({}), 20);
             r.ok()
@@ -343,51 +337,84 @@ pub async fn wx_contacts_extract_all(
                 .unwrap_or_default()
         };
 
-        // 先读一屏
-        for n in read_names(&a) {
-            let t = n.trim().to_string();
-            if !t.is_empty() && seen.insert(t.clone()) { all.push(t); }
+        // 读列表总行数（顺便拿到行高信息）
+        let mut total_rows = 0usize;
+        if let Ok(v) = run_bridge2(&a, "contactscrollpx", serde_json::json!({ "pages": 0.0 }), 20) {
+            if let Some(r) = v.get("rows").and_then(|x| x.as_u64()) { total_rows = r as usize; }
         }
-        prev = seen.clone();
 
-        for round in 0..420 {
-            // 滚 1 格
-            let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": 1 }), 20);
+        let mut all: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-            // 自适应等待：内容变了就立刻继续，最多等 700ms
-            let mut changed = false;
-            for _ in 0..7 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                let names: Vec<String> = read_names(&a);
-                if names.is_empty() { continue; }
-                let cur: std::collections::HashSet<String> = names.iter().map(|x| x.trim().to_string()).collect();
-                if cur != prev {
-                    changed = true;
-                    for n in names {
-                        let t = n.trim().to_string();
-                        if t.is_empty() { continue; }
-                        if seen.insert(t.clone()) { all.push(t); }
+        // 三轮，步长分别 1 / 2 / 3，互相补漏
+        for (pass, step) in [1i32, 2, 3].iter().enumerate() {
+            // 每轮都先回顶部
+            for _ in 0..16 {
+                let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": -30 }), 20);
+                std::thread::sleep(std::time::Duration::from_millis(90));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+
+            let before = all.len();
+            let mut prev: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut idle_rounds = 0;
+
+            // 先读一屏
+            for n in read_names(&a) {
+                let t = n.trim().to_string();
+                if !t.is_empty() && seen.insert(t.clone()) { all.push(t); }
+            }
+            prev = seen.clone();
+
+            for round in 0..460 {
+                let _ = run_bridge2(&a, "contactscroll", serde_json::json!({ "notches": *step }), 20);
+
+                let mut changed = false;
+                for _ in 0..10 {
+                    std::thread::sleep(std::time::Duration::from_millis(110));
+                    let names = read_names(&a);
+                    if names.is_empty() { continue; }
+                    let cur: std::collections::HashSet<String> =
+                        names.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                    if cur != prev {
+                        // 检测到变化后再等 180ms，确保这一屏渲染完整（否则会漏掉下半屏）
+                        std::thread::sleep(std::time::Duration::from_millis(180));
+                        let full = read_names(&a);
+                        changed = true;
+                        for n in full.iter().chain(names.iter()) {
+                            let t = n.trim().to_string();
+                            if t.is_empty() { continue; }
+                            if seen.insert(t.clone()) { all.push(t); }
+                        }
+                        prev = cur;
+                        break;
                     }
-                    prev = cur;
-                    break;
+                }
+
+                if round % 25 == 0 {
+                    emit("info",
+                         &format!("第 {} 轮采集中，已提取 {} 位（越到后面越慢，请耐心等）…", pass + 1, all.len()),
+                         serde_json::json!({ "count": all.len(), "totalRows": total_rows, "pass": pass + 1 }));
+                }
+
+                if !changed {
+                    idle_rounds += 1;
+                    if idle_rounds >= 6 { break; }
+                } else {
+                    idle_rounds = 0;
                 }
             }
 
-            if round % 20 == 0 {
-                if let Ok(v) = run_bridge2(&a, "contactscrollpx", serde_json::json!({ "pages": 0.0 }), 20) {
-                    if let Some(r) = v.get("rows").and_then(|x| x.as_u64()) { total_rows = r as usize; }
-                }
-                emit("info", &format!("已提取 {} 位…", all.len()),
-                     serde_json::json!({ "count": all.len(), "totalRows": total_rows }));
-            }
+            let gained = all.len() - before;
+            emit("info",
+                 &format!("第 {} 轮完成，本轮新增 {} 位，累计 {} 位", pass + 1, gained, all.len()),
+                 serde_json::json!({ "count": all.len(), "totalRows": total_rows, "pass": pass + 1 }));
 
-            if !changed {
-                idle_rounds += 1;
-                if idle_rounds >= 5 { break; }
-            } else {
-                idle_rounds = 0;
-            }
+            // 已经足够接近总行数就停（总行数未知时至少跑完第一轮，若一轮就 0 新增也停）
+            if total_rows > 0 && all.len() * 100 >= total_rows * 93 { break; }
+            if pass > 0 && gained == 0 { break; }
         }
+
 
         emit("done", &format!("提取完成，共 {} 位", all.len()),
              serde_json::json!({ "count": all.len(), "totalRows": total_rows }));
