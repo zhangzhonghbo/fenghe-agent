@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "风合微信客服",
-  "version": "2.0.0",
+  "productName": "风合微信经营智能体",
+  "version": "2.1.0",
   "identifier": "com.fenghe.wxcs",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "风合微信客服",
+        "title": "风合微信经营智能体",
         "width": 1180,
         "height": 800,
         "minWidth": 980,
@@ -38,8 +38,8 @@
       "icons-lite/icon.png"
     ],
     "category": "Productivity",
-    "shortDescription": "风合微信客服",
-    "longDescription": "风合微信客服 - 读取微信对话、AI 起草回复、一键发送。支持知识库、岗位话术与异议库。",
+    "shortDescription": "风合微信经营智能体",
+    "longDescription": "风合微信经营智能体 - 六个岗位、九个模块：读微信对话、AI 起草回复、一键发送、客户阶段诊断、转化推进、群运营、朋友圈全自动、数字分身。",
     "copyright": "Copyright © 2025 Fenghe",
     "macOS": {
       "minimumSystemVersion": "11.0"

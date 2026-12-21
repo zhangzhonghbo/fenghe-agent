@@ -20,7 +20,7 @@ import SettingsPage from "./pages/Settings";
 import AboutPage from "./pages/About";
 
 /**
- * 风合微信客服（精简版入口）
+ * 风合微信经营智能体（精简版入口）
  *
  * 只保留 4 个模块：
  *   微信回复 → 核心
@@ -75,7 +75,7 @@ function Shell() {
                 <MessageSquare size={16} color="#fff" />
               </div>
               <div className="min-w-0">
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>风合微信客服</div>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>风合微信经营智能体</div>
                 <div style={{ fontSize: 10.5, color: "var(--faint)" }}>v{version || "1.0"}</div>
               </div>
             </div>
