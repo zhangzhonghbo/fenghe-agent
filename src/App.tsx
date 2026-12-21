@@ -9,7 +9,8 @@ import {
   Info,
   LayoutDashboard,
   Settings as SettingsIcon,
-  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, MessageSquareReply, MessageSquare, Clapperboard } from "lucide-react";
+  Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, MessageSquareReply, MessageSquare, Clapperboard,
+  ClipboardCheck, Megaphone, Target } from "lucide-react";
 import { AppProvider, useApp } from "./lib/store";
 import { onEvent } from "./lib/events";
 import { api } from "./lib/api";
@@ -23,6 +24,11 @@ import WorkspacePage from "./pages/Workspace";
 import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
+import WarRoomPage from "./pages/WarRoom";
+import GroupOpsPage from "./pages/GroupOps";
+import AgentListPage from "./pages/AgentList";
+import AgentWorkPage from "./pages/AgentWork";
+import AssistantFab from "./components/AssistantFab";
 import PipelinesPage from "./pages/Pipelines";
 import ContentFactoryPage from "./pages/ContentFactory";
 import WeChatReplyPage from "./pages/WeChatReply";
@@ -51,6 +57,10 @@ export type RouteKey =
   | "intel"
   | "preview"
   | "memo"
+  | "warroom"
+  | "groupops"
+  | "bizagent"
+  | "bizwork"
   | "skills"
   | "relay"
   | "settings"
@@ -72,7 +82,10 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "chat", label: "自由对话", icon: <Bot /> },
       { key: "workspace", label: "工作区", icon: <FolderOpen /> },
       { key: "agents", label: "智能体", icon: <Bot /> },
-      { key: "knowledge", label: "知识库", icon: <BookOpen /> },
+      { key: "warroom", label: "作战台", icon: <ClipboardCheck /> },
+      { key: "groupops", label: "群运营", icon: <Megaphone /> },
+      { key: "bizagent", label: "经营智能体", icon: <Target /> },
+      { key: "knowledge", label: "数字分身", icon: <BookOpen /> },
       { key: "content", label: "内容工厂", icon: <Clapperboard /> },
       { key: "wechat", label: "微信回复", icon: <MessageSquare /> },
       { key: "preview", label: "预览", icon: <Eye /> },
@@ -195,6 +208,7 @@ function TitleBar({
 function Shell() {
   const { settings } = useApp();
   const [route, setRoute] = useState<RouteKey>(readHashRoute);
+  const [workAgent, setWorkAgent] = useState("chat");
   const [relayConnected, setRelayConnected] = useState(false);
 
   // 轻量 hash 路由：刷新保持位置，也便于截图与回归
@@ -281,6 +295,10 @@ function Shell() {
         {route === "workspace" && <WorkspacePage />}
         {route === "memo" && <MemoPage />}
         {route === "agents" && <AgentsPage onNavigate={navigate} />}
+        {route === "warroom" && <WarRoomPage />}
+        {route === "groupops" && <GroupOpsPage />}
+        {route === "bizagent" && <AgentListPage onOpen={(id) => { setWorkAgent(id); navigate("bizwork"); }} />}
+        {route === "bizwork" && <AgentWorkPage agentId={workAgent} onBack={() => navigate("bizagent")} />}
         {route === "knowledge" && <KnowledgePage />}
         {route === "wechat" && <WeChatReplyPage />}
         {route === "content" && <ContentFactoryPage />}
@@ -291,6 +309,7 @@ function Shell() {
         {route === "settings" && <Settings />}
         {route === "about" && <About />}
       </main>
+      <AssistantFab />
     </div>
   );
 }
