@@ -14,6 +14,7 @@ import AgentListPage from "./pages/AgentList";
 import AgentWorkPage from "./pages/AgentWork";
 import MemoPadPage from "./pages/MemoPad";
 import AssistantFab from "./components/AssistantFab";
+import FirstRunGuide from "./components/FirstRunGuide";
 import KnowledgePage from "./pages/Knowledge";
 import TalkSettingsPage from "./pages/TalkSettings";
 import SettingsPage from "./pages/Settings";
@@ -143,6 +144,7 @@ function Shell() {
           </main>
         </div>
         <AssistantFab />
+        <FirstRunGuide />
       </div>
   );
 }

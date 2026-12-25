@@ -114,6 +114,9 @@ export default function Settings({ liteMode = false }: { liteMode?: boolean } = 
         </button>
       </div>
 
+      {/* 一键体检：客户遇到问题先看这里 */}
+      <HealthCheck onGo={(tab) => setTab(tab as Tab)} />
+
       <div className="settings-grid">
         <div className="settings-nav">
           {(liteMode
@@ -839,5 +842,70 @@ function AccountTab() {
         </div>
       )}
     </>
+  );
+}
+
+
+/** 一键体检：模型 Key / 微信连接 / 通讯录 / 数字分身 */
+function HealthCheck({ onGo }: { onGo: (tab: string) => void }) {
+  const [st, setSt] = useState<{
+    key: boolean; wechat: boolean; friends: number; kbPercent: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const out = { key: false, wechat: false, friends: 0, kbPercent: 0 };
+      try {
+        const s = await api.loadSettings();
+        out.key = !!(s as { llm?: { byokApiKey?: string } }).llm?.byokApiKey?.trim();
+      } catch { /* ignore */ }
+      try {
+        const f = await api.friendList();
+        out.friends = (f.friends ?? []).length;
+      } catch { /* ignore */ }
+      try {
+        const k = await api.kbProfileStatus();
+        out.kbPercent = k.percent ?? 0;
+      } catch { /* ignore */ }
+      try {
+        const w = await api.wxStatus();
+        out.wechat = !!(w as { ok?: boolean })?.ok;
+      } catch { /* ignore */ }
+      if (alive) setSt(out);
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  if (!st) return null;
+
+  const items = [
+    { ok: st.key, label: "模型 Key", detail: st.key ? "已配置" : "还没填，填完才能用 AI", go: "model" },
+    { ok: st.wechat, label: "微信连接", detail: st.wechat ? "已连上" : "没连上（只影响发消息和读对话）", go: "model" },
+    { ok: st.friends > 50, label: "通讯录", detail: st.friends > 0 ? `已导入 ${st.friends} 位` : "还没导入，去通讯录提取", go: "model" },
+    { ok: st.kbPercent >= 70, label: "数字分身", detail: `完成度 ${st.kbPercent}%`, go: "model" },
+  ];
+  const allOk = items.every((i) => i.ok);
+
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="card-title" style={{ marginBottom: 10 }}>
+        {allOk ? "✅ 一切正常，可以正常使用" : "体检：有几项还没准备好"}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8 }}>
+        {items.map((it) => (
+          <div key={it.label} style={{
+            padding: "9px 11px", borderRadius: 8,
+            background: it.ok ? "rgba(53,181,134,.07)" : "rgba(217,138,0,.07)",
+            border: `1px solid ${it.ok ? "rgba(53,181,134,.25)" : "rgba(217,138,0,.25)"}`,
+          }}>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: it.ok ? "var(--ok)" : "var(--warn)" }}>
+              {it.ok ? "✓ " : "! "}{it.label}
+            </div>
+            <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 3, lineHeight: 1.6 }}>{it.detail}</div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

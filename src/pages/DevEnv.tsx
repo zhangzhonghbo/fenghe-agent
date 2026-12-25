@@ -16,6 +16,7 @@ import { api } from "../lib/api";
 import { Empty, Markdown, Modal, OutputChips, useToast } from "../components/UI";
 import EngineBar, { engineRequestFields } from "../components/EngineBar";
 import WorkspacePanel from "../components/WorkspacePanel";
+import CodeEditor from "../components/CodeEditor";
 import { useWorkspaceHistory } from "../lib/workspace-history";
 import { History, MessageSquarePlus, Trash2 } from "lucide-react";
 import type { ChatMessage, DevEnvInfo, DevProcessInfo, DevProject } from "../lib/types";
@@ -56,6 +57,7 @@ export default function DevEnv() {
   const turns = hist.turns;
   const [refreshKey, setRefreshKey] = useState(0);
   const [runTarget, setRunTarget] = useState<DevProject | null>(null);
+  const [editTarget, setEditTarget] = useState<DevProject | null>(null);
   const [runCmd, setRunCmd] = useState("");
   const [runOut, setRunOut] = useState("");
   const [runBg, setRunBg] = useState(false);
@@ -358,6 +360,9 @@ export default function DevEnv() {
                       <div className="li-sub">{p.path}</div>
                     </div>
                     <div className="li-actions">
+                      <button className="btn ghost sm" onClick={() => setEditTarget(editTarget?.name === p.name ? null : p)}>
+                        {editTarget?.name === p.name ? "收起代码" : "编辑代码"}
+                      </button>
                       <button className="btn ghost sm" onClick={() => setupEnv(p)} disabled={busy === p.name}>
                         {busy === p.name ? <span className="spinner" /> : "装依赖"}
                       </button>
@@ -373,6 +378,15 @@ export default function DevEnv() {
                         运行
                       </button>
                     </div>
+                    {editTarget?.name === p.name && (
+                      <div style={{ padding: "0 0 10px" }}>
+                        <CodeEditor project={p.name} />
+                        <div style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 6, lineHeight: 1.7 }}>
+                          改完点「保存」立即生效。要跑起来点上面的「运行」，例如：
+                          {p.kind === "fastapi" ? " python3 main.py" : p.kind === "node" ? " npm start" : p.kind === "web" ? " 直接用浏览器打开 index.html" : " cargo run"}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

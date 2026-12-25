@@ -146,6 +146,13 @@ export const api = {
   // 开发
   inspectEnv: () => call<import("./types").DevEnvInfo>("inspect_env"),
   scaffoldProject: (projectName: string, template?: string) => call<import("./types").DevProject>("scaffold_dev_project", { projectName, template: template ?? null }),
+  devListFiles: (project: string, subpath?: string) =>
+    call<{ name: string; path: string; isDir: boolean; size: number }[]>("dev_list_files", {
+      project, subpath: subpath ?? null,
+    }),
+  devReadFile: (project: string, path: string) => call<string>("dev_read_file", { project, path }),
+  devWriteFile: (project: string, path: string, content: string) =>
+    call<void>("dev_write_file", { project, path, content }),
   listProjects: () => call<import("./types").DevProject[]>("list_dev_projects"),
   setupProjectEnv: (projectName: string) => call<{ success: boolean; log: string }>("setup_dev_project_env", { projectName }),
   runProject: (projectName: string, command: string, timeoutSecs?: number, background?: boolean) =>

@@ -458,3 +458,85 @@ pub fn ensure_dev_projects(app: &AppHandle) -> AppResult<PathBuf> {
     let _ = app.state::<DevProcessStore>();
     Ok(d)
 }
+
+// ==================== 项目文件读写（给开发模块的代码编辑器用）====================
+
+fn dev_project_dir(app: &tauri::AppHandle, name: &str) -> AppResult<std::path::PathBuf> {
+    let root = ensure_dev_projects(app)?;
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    let dir = root.join(&safe);
+    if !dir.exists() {
+        return Err(crate::error::AppError::Message(format!("项目不存在：{name}")));
+    }
+    Ok(dir)
+}
+
+/// 防止 ../ 跳出项目目录
+fn safe_join(base: &std::path::Path, rel: &str) -> AppResult<std::path::PathBuf> {
+    let mut p = base.to_path_buf();
+    for seg in rel.split(['/', '\\']) {
+        let s = seg.trim();
+        if s.is_empty() || s == "." { continue; }
+        if s == ".." {
+            return Err(crate::error::AppError::Message("非法路径".into()));
+        }
+        p.push(s);
+    }
+    Ok(p)
+}
+
+#[derive(serde::Serialize)]
+pub struct DevFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// 列出项目内的文件（一层）
+#[tauri::command]
+pub fn dev_list_files(app: tauri::AppHandle, project: String, subpath: Option<String>) -> AppResult<Vec<DevFileEntry>> {
+    let base = dev_project_dir(&app, &project)?;
+    let sub = subpath.clone().unwrap_or_default();
+    let dir = safe_join(&base, &sub)?;
+    let mut out: Vec<DevFileEntry> = Vec::new();
+    let rd = std::fs::read_dir(&dir).map_err(|e| crate::error::AppError::Message(format!("读目录失败: {e}")))?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name == "node_modules" || name == ".git" || name == "__pycache__" || name == "target" || name == ".venv" { continue; }
+        let meta = e.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let rel = match subpath.as_ref().filter(|s| !s.trim().is_empty()) {
+            Some(s) => format!("{}/{}", s.trim_end_matches('/'), name),
+            None => name.clone(),
+        };
+        out.push(DevFileEntry { name, path: rel, is_dir, size });
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+/// 读项目内文件
+#[tauri::command]
+pub fn dev_read_file(app: tauri::AppHandle, project: String, path: String) -> AppResult<String> {
+    let base = dev_project_dir(&app, &project)?;
+    let f = safe_join(&base, &path)?;
+    let bytes = std::fs::read(&f).map_err(|e| crate::error::AppError::Message(format!("读文件失败: {e}")))?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(crate::error::AppError::Message("文件太大（>2MB），不适合在线编辑".into()));
+    }
+    Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+
+/// 写项目内文件（自动建父目录）
+#[tauri::command]
+pub fn dev_write_file(app: tauri::AppHandle, project: String, path: String, content: String) -> AppResult<()> {
+    let base = dev_project_dir(&app, &project)?;
+    let f = safe_join(&base, &path)?;
+    if let Some(parent) = f.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    std::fs::write(&f, content).map_err(|e| crate::error::AppError::Message(format!("写文件失败: {e}")))?;
+    Ok(())
+}
