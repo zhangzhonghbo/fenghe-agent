@@ -29,6 +29,7 @@ import GroupOpsPage from "./pages/GroupOps";
 import AgentListPage from "./pages/AgentList";
 import AgentWorkPage from "./pages/AgentWork";
 import AssistantFab from "./components/AssistantFab";
+import FirstRunGuide from "./components/FirstRunGuide";
 import PipelinesPage from "./pages/Pipelines";
 import ContentFactoryPage from "./pages/ContentFactory";
 import WeChatReplyPage from "./pages/WeChatReply";
@@ -67,14 +68,14 @@ export type RouteKey =
   | "about";
 
 /** 顶栏一级标签（参考新版：问AI / 办公 / 开发） */
-const TOP_TABS: { key: RouteKey; label: string; icon: React.ReactNode }[] = [
-  { key: "ask", label: "问AI", icon: <Bot /> },
-  { key: "office", label: "办公", icon: <FileText /> },
+const TOP_TABS: { key: RouteKey; label: string; icon: React.ReactNode; desc?: string }[] = [
+  { key: "ask", desc: "有事直接问，带着你的资料回答", label: "问AI", icon: <Bot /> },
+  { key: "office", desc: "写文档、做表格、做 PPT", label: "办公", icon: <FileText /> },
   { key: "devenv", label: "开发", icon: <Terminal /> },
 ];
 
 /** 顶栏右侧 / 侧边栏的次级入口 */
-const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: React.ReactNode }[] }[] = [
+const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: React.ReactNode; desc?: string }[] }[] = [
   {
     group: "工作台",
     items: [
@@ -82,14 +83,14 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "chat", label: "自由对话", icon: <Bot /> },
       { key: "workspace", label: "工作区", icon: <FolderOpen /> },
       { key: "agents", label: "智能体", icon: <Bot /> },
-      { key: "warroom", label: "作战台", icon: <ClipboardCheck /> },
-      { key: "groupops", label: "群运营", icon: <Megaphone /> },
-      { key: "bizagent", label: "经营智能体", icon: <Target /> },
-      { key: "knowledge", label: "数字分身", icon: <BookOpen /> },
+      { key: "warroom", desc: "今天该跟谁、该推谁，一屏看完", label: "作战台", icon: <ClipboardCheck /> },
+      { key: "groupops", desc: "群里找机会、朋友圈排期与自动发布", label: "群运营", icon: <Megaphone /> },
+      { key: "bizagent", desc: "六个岗位，各管一摊，点进去就是它的作战台", label: "经营智能体", icon: <Target /> },
+      { key: "knowledge", desc: "把产品、价格、说话方式喂给 AI，让它像你", label: "数字分身", icon: <BookOpen /> },
       { key: "content", label: "内容工厂", icon: <Clapperboard /> },
-      { key: "wechat", label: "微信回复", icon: <MessageSquare /> },
+      { key: "wechat", desc: "读客户对话，AI 起草三条，你点一下发出", label: "微信回复", icon: <MessageSquare /> },
       { key: "preview", label: "预览", icon: <Eye /> },
-      { key: "memo", label: "工作备忘", icon: <StickyNote /> },
+      { key: "memo", desc: "随手记，置顶的排最前", label: "工作备忘", icon: <StickyNote /> },
     ],
   },
   {
@@ -106,6 +107,12 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "about", label: "关于", icon: <Info /> },
     ],
   },
+];
+
+/** 简洁模式（默认）：只给老板看的经营模块 */
+const SIMPLE_OK: RouteKey[] = [
+  "ask", "office", "warroom", "wechat", "groupops",
+  "bizagent", "bizwork", "knowledge", "memo", "settings", "about",
 ];
 
 const ROUTE_KEYS: RouteKey[] = [
@@ -138,11 +145,13 @@ function TitleBar({
   onNavigate,
   relayConnected,
   modelLabel,
+  simpleMode,
 }: {
   route: RouteKey;
   onNavigate: (r: RouteKey) => void;
   relayConnected: boolean;
   modelLabel: string;
+  simpleMode: boolean;
 }) {
   return (
     <div className="titlebar">
@@ -152,7 +161,7 @@ function TitleBar({
           风合智能体平台
         </span>
         <span className="tb-chip" style={{ height: 20, fontSize: 10.5, padding: "0 7px" }}>
-          v1.0.1
+          v2.1.0
         </span>
       </div>
       <div
@@ -168,7 +177,7 @@ function TitleBar({
           WebkitAppRegion: "no-drag",
         } as React.CSSProperties}
       >
-        {TOP_TABS.map((t) => (
+        {TOP_TABS.filter((t) => !simpleMode || SIMPLE_OK.includes(t.key)).map((t) => (
           <button
             key={t.key}
             onClick={() => onNavigate(t.key)}
@@ -207,8 +216,26 @@ function TitleBar({
 
 function Shell() {
   const { settings } = useApp();
-  const [route, setRoute] = useState<RouteKey>(readHashRoute);
+  const [route, setRoute] = useState<RouteKey>(() => {
+    const saved = readHashRoute();
+    // 简洁模式下默认进作战台（老板打开就想知道今天干什么）
+    try {
+      const simple = localStorage.getItem("fh_simple_mode") !== "0";
+      if (simple && saved === "dashboard") return "warroom";
+    } catch { /* ignore */ }
+    return saved;
+  });
   const [workAgent, setWorkAgent] = useState("chat");
+  const [simpleMode, setSimpleMode] = useState<boolean>(() => {
+    try { return localStorage.getItem("fh_simple_mode") !== "0"; } catch { return true; }
+  });
+  const toggleSimple = () => {
+    setSimpleMode((v) => {
+      const next = !v;
+      try { localStorage.setItem("fh_simple_mode", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [relayConnected, setRelayConnected] = useState(false);
 
   // 轻量 hash 路由：刷新保持位置，也便于截图与回归
@@ -257,17 +284,18 @@ function Shell() {
 
   return (
     <div className="app">
-      <TitleBar route={route} onNavigate={navigate} relayConnected={relayConnected} modelLabel={modelLabel} />
+      <TitleBar route={route} onNavigate={navigate} relayConnected={relayConnected} modelLabel={modelLabel} simpleMode={simpleMode} />
 
       <aside className="sidebar">
         {SUB_NAV.map((g) => (
           <div key={g.group}>
             <div className="nav-group-label">{g.group}</div>
-            {g.items.map((it) => (
+            {g.items.filter((it) => !simpleMode || SIMPLE_OK.includes(it.key)).map((it) => (
               <div
                 key={it.key}
                 className={`nav-item ${route === it.key ? "active" : ""}`}
                 onClick={() => navigate(it.key)}
+                title={it.desc ?? ""}
               >
                 {it.icon}
                 <span>{it.label}</span>
@@ -276,6 +304,18 @@ function Shell() {
           </div>
         ))}
         <div className="sidebar-foot">
+          <button
+            onClick={toggleSimple}
+            style={{
+              width: "100%", marginBottom: 8, padding: "6px 10px",
+              fontSize: 11, borderRadius: 7, cursor: "pointer",
+              border: "1px dashed var(--line)",
+              background: "transparent", color: "var(--faint)",
+            }}
+            title={simpleMode ? "显示全部模块（含开发工具）" : "只显示经营相关模块"}
+          >
+            {simpleMode ? "⋯ 显示全部模块" : "← 回到简洁模式"}
+          </button>
           <div className="account-card" onClick={() => navigate("settings")}>
             <div className="avatar">风</div>
             <div className="account-meta">
@@ -310,6 +350,7 @@ function Shell() {
         {route === "about" && <About />}
       </main>
       <AssistantFab />
+      {simpleMode && <FirstRunGuide />}
     </div>
   );
 }
