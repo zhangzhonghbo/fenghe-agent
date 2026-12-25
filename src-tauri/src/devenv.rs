@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -539,4 +540,120 @@ pub fn dev_write_file(app: tauri::AppHandle, project: String, path: String, cont
     }
     std::fs::write(&f, content).map_err(|e| crate::error::AppError::Message(format!("写文件失败: {e}")))?;
     Ok(())
+}
+
+/// 项目内搜索：搜文件名 + 文件内容（最多 60 个结果）
+#[tauri::command]
+pub fn dev_search(app: tauri::AppHandle, project: String, query: String) -> AppResult<Vec<Value>> {
+    use serde_json::json;
+    let q = query.trim().to_lowercase();
+    if q.is_empty() { return Ok(vec![]); }
+    let base = dev_project_dir(&app, &project)?;
+    let mut out: Vec<Value> = Vec::new();
+
+    fn walk(
+        dir: &std::path::Path,
+        base: &std::path::Path,
+        q: &str,
+        out: &mut Vec<Value>,
+        depth: usize,
+    ) {
+        if depth > 6 || out.len() >= 60 { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            if out.len() >= 60 { return; }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "node_modules" || name == "target" || name == "__pycache__" || name == ".venv" { continue; }
+            let p = e.path();
+            let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().to_string();
+            let is_dir = p.is_dir();
+            if is_dir {
+                walk(&p, base, q, out, depth + 1);
+                continue;
+            }
+            // 文件名命中
+            if name.to_lowercase().contains(q) {
+                out.push(serde_json::json!({ "path": rel, "line": 0, "text": name, "inName": true }));
+                continue;
+            }
+            // 内容命中
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.len() > 512 * 1024 { continue; }
+            let Ok(txt) = std::fs::read_to_string(&p) else { continue };
+            for (i, line) in txt.lines().enumerate() {
+                if line.to_lowercase().contains(q) {
+                    out.push(serde_json::json!({
+                        "path": rel,
+                        "line": i + 1,
+                        "text": line.trim().chars().take(120).collect::<String>(),
+                        "inName": false,
+                    }));
+                    break;
+                }
+            }
+        }
+    }
+    walk(&base, &base, &q, &mut out, 0);
+    Ok(out)
+}
+
+/// AI 直接改这个文件：给指令 + 原内容，返回新内容
+#[tauri::command]
+pub async fn dev_ai_edit(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::SettingsStore>,
+    path: String,
+    instruction: String,
+    content: String,
+) -> AppResult<Value> {
+    let _ = app;
+    let settings = state.0.lock().unwrap().clone();
+    if instruction.trim().is_empty() {
+        return Err(crate::error::AppError::Message("请说清楚要改什么".into()));
+    }
+    let ext = std::path::Path::new(&path).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    let lang = match ext.as_str() {
+        "py" => "Python", "js" => "JavaScript", "ts" => "TypeScript", "tsx" => "React TSX",
+        "html" => "HTML", "css" => "CSS", "json" => "JSON", "md" => "Markdown",
+        "rs" => "Rust", "go" => "Go", "sql" => "SQL", _ => "纯文本",
+    };
+    let system = format!(
+        "你是代码编辑助手。用户会给你一个 {lang} 文件的全文和一条修改要求。\n\
+         你只输出修改后的**完整文件内容**，不要任何解释、不要 markdown 代码块围栏、不要省略号。\n\
+         要求：\n\
+         1. 只改必要的部分，其余原样保留\n\
+         2. 保持原有缩进和代码风格\n\
+         3. 不要删掉无关的功能\n\
+         4. 如果要求无法完成，原样返回并在第一行用注释说明原因"
+    );
+    let user = format!("【文件】{path}\n\n【修改要求】\n{instruction}\n\n【当前全文】\n{content}");
+    let outcome = crate::llm::complete(&settings, &[
+        crate::llm::LlmMessage::system(system),
+        crate::llm::LlmMessage::user(user),
+    ], None).await?;
+
+    let mut txt = outcome.content.trim().to_string();
+    // 去掉模型可能加的 ``` 围栏
+    if txt.starts_with("```") {
+        let first_nl = txt.find('\n').unwrap_or(0);
+        txt = txt[first_nl + 1..].to_string();
+        if let Some(pos) = txt.rfind("```") { txt = txt[..pos].to_string(); }
+        txt = txt.trim_end().to_string();
+    }
+    Ok(serde_json::json!({ "ok": true, "content": txt, "changed": txt != content }))
+}
+
+/// 在访达中打开项目文件夹
+#[tauri::command]
+pub fn dev_open_folder(app: tauri::AppHandle, project: String) -> AppResult<String> {
+    let dir = dev_project_dir(&app, &project)?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(&dir).status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir).status();
+    }
+    Ok(dir.to_string_lossy().to_string())
 }

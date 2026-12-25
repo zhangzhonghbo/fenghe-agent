@@ -496,6 +496,9 @@ pub fn run() {
             skills::import_skill_from_source,
             skills::get_skill_content,
             // 开发环境
+            devenv::dev_search,
+            devenv::dev_ai_edit,
+            devenv::dev_open_folder,
             devenv::dev_list_files,
             devenv::dev_read_file,
             devenv::dev_write_file,

@@ -348,6 +348,14 @@ export default function DevEnv() {
               </div>
               {projects.length === 0 && <Empty icon={<FolderGit2 />} title="暂无项目" desc="新建一个脚手架项目开始" />}
               <div className="list">
+                <div style={{
+                  padding: "9px 12px", marginBottom: 8, borderRadius: 8, fontSize: 11, lineHeight: 1.75,
+                  background: "rgba(184,122,46,.07)", border: "1px solid rgba(184,122,46,.22)", color: "var(--text-dim)",
+                }}>
+                  📁 所有项目文件都在本机这个目录里：<b style={{ color: "var(--gold)" }}>~/FengheWorkspace/dev_projects/</b>
+                  <br />
+                  AI 生成的东西如果找不到，点项目上的「打开文件夹」就能看到全部文件。
+                </div>
                 {projects.map((p) => (
                   <div className="list-row" key={p.name}>
                     <div className="li-icon">{p.envReady ? <CheckCircle2 size={16} /> : <FolderGit2 size={16} />}</div>
@@ -360,6 +368,9 @@ export default function DevEnv() {
                       <div className="li-sub">{p.path}</div>
                     </div>
                     <div className="li-actions">
+                      <button className="btn ghost sm" onClick={() => api.devOpenFolder(p.name).catch((e) => toast("error", String(e)))}>
+                        打开文件夹
+                      </button>
                       <button className="btn ghost sm" onClick={() => setEditTarget(editTarget?.name === p.name ? null : p)}>
                         {editTarget?.name === p.name ? "收起代码" : "编辑代码"}
                       </button>
