@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useState } from "react";
+import { Film, Loader2, Play, RefreshCw, Scissors, Sparkles, Wand2 } from "lucide-react";
+import { api } from "../lib/api";
+import { useToast } from "../components/UI";
+
+type Video = { path: string; name: string; sizeMb: number; mtime: number };
+type Op = { op: string; start?: number; end?: number; aspect?: string; rate?: number; desc?: string };
+
+const OP_LABEL: Record<string, string> = {
+  trim: "截取片段", scale: "改画幅", mute: "去声音", speed: "变速",
+  extractAudio: "提取音频", compress: "压缩", thumbnail: "导出封面", fade: "淡入淡出",
+};
+
+const QUICK = [
+  "去掉前 10 秒",
+  "改成竖版（9:16）",
+  "只保留 15 到 45 秒",
+  "压缩一下，文件太大了",
+  "去掉声音，只留画面",
+  "导出一张封面图",
+];
+
+/** 风合剪辑：一句话指挥 ffmpeg */
+export default function Clip() {
+  const toast = useToast();
+  const [videos, setVideos] = useState<Video[]>([]);
+  const [cur, setCur] = useState<Video | null>(null);
+  const [duration, setDuration] = useState(0);
+  const [ask, setAsk] = useState("");
+  const [ops, setOps] = useState<Op[] | null>(null);
+  const [summary, setSummary] = useState("");
+  const [busy, setBusy] = useState("");
+  const [result, setResult] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.clipVideos();
+      setVideos(r.videos ?? []);
+    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+  }, [toast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function pick(v: Video) {
+    setCur(v);
+    setOps(null);
+    setResult("");
+    try {
+      const p = await api.clipProbe(v.path);
+      setDuration(p.duration ?? 0);
+    } catch { setDuration(0); }
+  }
+
+  async function plan() {
+    if (!ask.trim()) return;
+    setBusy("plan");
+    setOps(null);
+    try {
+      const r = await api.clipPlan(ask, duration || undefined);
+      setOps((r.steps ?? []) as Op[]);
+      setSummary(r.summary ?? "");
+      if ((r.steps ?? []).length === 0) toast("error", r.summary || "没听懂，换个说法");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
+  }
+
+  async function run() {
+    if (!cur || !ops || ops.length === 0) return;
+    setBusy("run");
+    try {
+      const r = await api.clipRun(cur.path, ops);
+      setResult(r.output);
+      toast("ok", `剪好了（${r.steps} 步）`);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
+  }
+
+  return (
+    <div className="flex h-full flex-col" style={{ background: "var(--bg)" }}>
+      <div className="flex items-center gap-2 px-5 py-3 shrink-0"
+        style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}>
+        <Scissors size={15} style={{ color: "var(--brick, #A84B35)" }} />
+        <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>风合剪辑</span>
+        <span style={{ fontSize: 11, color: "var(--faint)" }}>用一句话指挥剪辑，不用学软件</span>
+        <button onClick={load} className="ml-auto flex items-center gap-1 rounded-lg"
+          style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
+          <RefreshCw size={11} /> 刷新
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="mx-auto" style={{ maxWidth: 820 }}>
+          {/* 选视频 */}
+          <div className="mb-2 flex items-center gap-2">
+            <span style={{ width: 3, height: 13, background: "var(--accent)", borderRadius: 2 }} />
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>选一个视频</span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>从工作区里找到的 {videos.length} 个</span>
+          </div>
+          {videos.length === 0 ? (
+            <div className="rounded-xl py-12 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+              <Film size={24} style={{ color: "var(--faint)", margin: "0 auto 8px" }} />
+              <p style={{ fontSize: 12.5, color: "var(--text-dim)" }}>工作区里没有视频</p>
+              <p style={{ fontSize: 11, color: "var(--faint)", marginTop: 4 }}>手绘出片后会自动出现在这里</p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {videos.map((v) => (
+                <button key={v.path} onClick={() => pick(v)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-left"
+                  style={{
+                    background: cur?.path === v.path ? "var(--accent-soft)" : "var(--surface)",
+                    border: `1px solid ${cur?.path === v.path ? "var(--accent)" : "var(--line)"}`,
+                  }}>
+                  <Film size={13} style={{ color: cur?.path === v.path ? "var(--accent)" : "var(--faint)" }} />
+                  <span className="truncate" style={{ fontSize: 12, color: "var(--text)", flex: 1 }}>{v.name}</span>
+                  <span style={{ fontSize: 10, color: "var(--faint)" }}>{v.sizeMb}MB</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 一句话指令 */}
+          {cur && (
+            <>
+              <div className="mt-4 mb-2 flex items-center gap-2">
+                <span style={{ width: 3, height: 13, background: "var(--violet)", borderRadius: 2 }} />
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>说一句要剪什么</span>
+                {duration > 0 && <span style={{ fontSize: 11, color: "var(--faint)" }}>时长 {duration.toFixed(0)} 秒</span>}
+              </div>
+              <div className="rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                <div className="flex items-center gap-1.5">
+                  <input value={ask} onChange={(e) => setAsk(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") plan(); }}
+                    placeholder="例如：去掉前 10 秒，改成竖版"
+                    style={{ flex: 1, padding: "7px 10px", fontSize: 12.5, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+                  <button onClick={plan} disabled={busy === "plan" || !ask.trim()}
+                    className="flex items-center gap-1 rounded-lg"
+                    style={{ padding: "7px 14px", fontSize: 12, fontWeight: 700, background: "var(--violet)", color: "#fff", opacity: busy === "plan" || !ask.trim() ? 0.5 : 1 }}>
+                    {busy === "plan" ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />} 解析
+                  </button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {QUICK.map((q) => (
+                    <button key={q} onClick={() => setAsk(q)}
+                      className="rounded-full"
+                      style={{ padding: "2px 9px", fontSize: 10.5, background: "var(--surface-2)", color: "var(--text-dim)", border: "1px solid var(--line)" }}>
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 操作预览 */}
+          {ops && ops.length > 0 && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--violet)44" }}>
+              <div className="flex items-center gap-2 mb-2">
+                <Sparkles size={12} style={{ color: "var(--violet)" }} />
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>要这样剪</span>
+                <span style={{ fontSize: 11, color: "var(--faint)" }}>{summary}</span>
+              </div>
+              <div className="flex flex-col gap-1">
+                {ops.map((o, i) => (
+                  <div key={i} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5"
+                    style={{ background: "var(--surface-2)" }}>
+                    <span style={{ fontSize: 10, fontWeight: 800, color: "var(--violet)" }}>{i + 1}</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>{OP_LABEL[o.op] ?? o.op}</span>
+                    <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+                      {o.op === "trim" && `${o.start ?? 0}s → ${o.end ? o.end + "s" : "结尾"}`}
+                      {o.op === "scale" && (o.aspect || "")}
+                      {o.op === "speed" && `${o.rate ?? 1}x`}
+                      {o.desc && o.op !== "trim" && o.op !== "scale" ? o.desc : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={run} disabled={busy === "run"}
+                className="mt-2.5 flex items-center gap-1.5 rounded-lg"
+                style={{ padding: "7px 18px", fontSize: 12.5, fontWeight: 700, background: "var(--ok)", color: "#fff", opacity: busy === "run" ? 0.6 : 1 }}>
+                {busy === "run" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                {busy === "run" ? "剪…" : "开始剪"}
+              </button>
+            </div>
+          )}
+
+          {/* 结果 */}
+          {result && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: "rgba(53,181,134,.07)", border: "1px solid rgba(53,181,134,.25)" }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--ok)", marginBottom: 4 }}>✅ 剪好了</div>
+              <div className="truncate" style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>{result}</div>
+              <div className="flex gap-1.5">
+                <button onClick={() => api.revealFile(result).catch(() => {})}
+                  className="rounded"
+                  style={{ padding: "3px 12px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
+                  在访达中显示
+                </button>
+                <button onClick={() => { navigator.clipboard.writeText(result); toast("ok", "路径已复制"); }}
+                  className="rounded"
+                  style={{ padding: "3px 12px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)" }}>
+                  复制路径
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

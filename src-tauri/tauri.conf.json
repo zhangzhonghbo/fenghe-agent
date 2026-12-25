@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "风合智能体平台",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "identifier": "com.fenghe.desktop",
   "build": {
     "frontendDist": "../dist",

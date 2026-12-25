@@ -340,8 +340,8 @@ export default function DevEnv() {
 
         {/* 项目 + 进程（有内容时显示） */}
         {(projects.length > 0 || processes.length > 0) && (
-          <div className="grid c2" style={{ marginBottom: 12, flexShrink: 0 }}>
-            <div className="card" style={{ minHeight: 180 }}>
+          <div style={{ display: "flex", gap: 14, marginBottom: 12, flexShrink: 0, alignItems: "flex-start" }}>
+            <div className="card" style={{ minHeight: 180, flex: 1, minWidth: 0 }}>
               <div className="card-title">
                 <FolderGit2 />
                 开发项目（{projects.length}）
@@ -403,7 +403,10 @@ export default function DevEnv() {
               </div>
             </div>
 
-            <div className="card" style={{ minHeight: 180 }}>
+            <div className="card" style={{
+              minHeight: 180, width: 286, flexShrink: 0,
+              position: "sticky", top: 0, maxHeight: "calc(100vh - 120px)", overflowY: "auto",
+            }}>
               <div className="card-title">
                 <Terminal />
                 后台进程（{running}）

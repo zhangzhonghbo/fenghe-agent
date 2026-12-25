@@ -478,6 +478,15 @@ export const api = {
       id: string; title: string; source: string; frequency: number; detail: string;
       status: string; slug: string; videoPath: string; platforms: string[]; createdAt: string;
     }[]>("content_topic_delete", { id }),
+  // ===== 风合剪辑 =====
+  clipVideos: () =>
+    call<{ ok: boolean; videos: { path: string; name: string; sizeMb: number; mtime: number }[] }>("clip_videos"),
+  clipProbe: (path: string) => call<{ ok: boolean; duration: number }>("clip_probe", { path }),
+  clipPlan: (instruction: string, duration?: number) =>
+    call<{ steps?: { op: string; start?: number; end?: number; aspect?: string; rate?: number; desc?: string }[]; summary?: string }>(
+      "clip_plan", { instruction, duration: duration ?? null }),
+  clipRun: (path: string, ops: { op: string; start?: number; end?: number; aspect?: string; rate?: number; desc?: string }[]) =>
+    call<{ ok: boolean; output: string; steps: number }>("clip_run", { path, ops }),
   contentProjects: () =>
     call<{
       id: string; topicId: string; slug: string; title: string; lines: string[];

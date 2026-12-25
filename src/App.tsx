@@ -10,7 +10,8 @@ import {
   LayoutDashboard,
   Settings as SettingsIcon,
   Terminal, BookOpen, FlaskConical, Radar, Globe, Github, Flame, UserRoundSearch, RefreshCw, Plus, Trash2, Eye, MessageSquareReply, MessageSquare, Clapperboard,
-  ClipboardCheck, Megaphone, Target } from "lucide-react";
+  ClipboardCheck, Megaphone, Target,
+  PenTool, Scissors } from "lucide-react";
 import { AppProvider, useApp } from "./lib/store";
 import { onEvent } from "./lib/events";
 import { api } from "./lib/api";
@@ -25,6 +26,8 @@ import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import WarRoomPage from "./pages/WarRoom";
+import HanddrawnPage from "./pages/Handdrawn";
+import ClipPage from "./pages/Clip";
 import GroupOpsPage from "./pages/GroupOps";
 import AgentListPage from "./pages/AgentList";
 import AgentWorkPage from "./pages/AgentWork";
@@ -48,6 +51,8 @@ export type RouteKey =
   | "chat"
   | "office"
   | "devenv"
+  | "handdrawn"
+  | "clip"
   | "workspace"
   | "agents"
   | "knowledge"
@@ -72,6 +77,8 @@ const TOP_TABS: { key: RouteKey; label: string; icon: React.ReactNode; desc?: st
   { key: "ask", desc: "有事直接问，带着你的资料回答", label: "问AI", icon: <Bot /> },
   { key: "office", desc: "写文档、做表格、做 PPT", label: "办公", icon: <FileText /> },
   { key: "devenv", label: "开发", icon: <Terminal /> },
+  { key: "handdrawn", label: "风合手绘", icon: <PenTool /> },
+  { key: "clip", label: "风合剪辑", icon: <Scissors /> },
 ];
 
 /** 顶栏右侧 / 侧边栏的次级入口 */
@@ -112,7 +119,8 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
 /** 简洁模式（默认）：只给老板看的经营模块 */
 const SIMPLE_OK: RouteKey[] = [
   "ask", "office", "warroom", "wechat", "groupops",
-  "bizagent", "bizwork", "knowledge", "memo", "settings", "about",
+  "bizagent", "bizwork", "knowledge", "memo", "handdrawn", "clip",
+  "settings", "about",
 ];
 
 const ROUTE_KEYS: RouteKey[] = [
@@ -332,6 +340,8 @@ function Shell() {
         {route === "chat" && <Chat />}
         {route === "office" && <Office />}
         {route === "devenv" && <DevEnv />}
+        {route === "handdrawn" && <HanddrawnPage />}
+        {route === "clip" && <ClipPage />}
         {route === "workspace" && <WorkspacePage />}
         {route === "memo" && <MemoPage />}
         {route === "agents" && <AgentsPage onNavigate={navigate} />}

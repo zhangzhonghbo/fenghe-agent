@@ -14,6 +14,7 @@ mod wechat;
 mod localmodel;
 mod objection;
 mod assistant;
+mod clip;
 mod contacts_extra;
 mod content;
 mod creatorhub;
@@ -496,6 +497,10 @@ pub fn run() {
             skills::import_skill_from_source,
             skills::get_skill_content,
             // 开发环境
+            clip::clip_videos,
+            clip::clip_probe,
+            clip::clip_plan,
+            clip::clip_run,
             devenv::dev_search,
             devenv::dev_ai_edit,
             devenv::dev_open_folder,
