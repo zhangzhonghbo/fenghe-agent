@@ -54,7 +54,7 @@ function DirectMode() {
   const [history, setHistory] = useState<{ id: string; chatTitle: string; text: string; tone: string; at: string }[]>([]);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [cands, setCands] = useState<Cand[]>([]);
-  const [busy, setBusy] = useState<"load" | "gen" | "">("");
+  const [busy, setBusy] = useState<"load" | "gen" | "reconnect" | "">("");
   const [sendingKey, setSendingKey] = useState("");
   const [sentOk, setSentOk] = useState("");
   const [manual, setManual] = useState("");
@@ -110,6 +110,28 @@ function DirectMode() {
       if (!silent) setBusy("");
     }
   }, []);
+
+  async function reconnect() {
+    setBusy("reconnect");
+    try {
+      const r = await api.wxRestartBridge();
+      const st = r.status as { trusted?: boolean; wechatRunning?: boolean };
+      setStatus((s) => ({ ...(s ?? { trusted: false, wechatRunning: false }), ...st }));
+      setErr("");
+      toast("ok", r.restarted ? "桥接已重启并连上" : "连接正常");
+      await refresh(true);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
+  }
+
+  // 断线时每 12 秒自动重试一次
+  useEffect(() => {
+    if (!err && status?.trusted) return;
+    const t = window.setInterval(() => { refresh(true); }, 12000);
+    return () => window.clearInterval(t);
+  }, [err, status?.trusted, refresh]);
 
   // 加载更多会话（滚动微信列表后读取）
   const loadMoreChats = useCallback(async () => {
@@ -378,7 +400,12 @@ function DirectMode() {
           style={{ background: "rgba(229,72,77,.08)", borderBottom: "1px solid rgba(229,72,77,.2)" }}
         >
           <AlertCircle size={14} style={{ color: "var(--danger)", marginTop: 2 }} />
-          <span style={{ fontSize: 12, color: "var(--danger)" }}>{err}</span>
+          <span style={{ fontSize: 12, color: "var(--danger)", flex: 1 }}>{err}</span>
+          <button onClick={reconnect} disabled={busy === "reconnect"}
+            className="shrink-0 rounded-lg"
+            style={{ padding: "3px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--danger)", color: "#fff", opacity: busy === "reconnect" ? 0.6 : 1 }}>
+            {busy === "reconnect" ? "重连中…" : "重新连接"}
+          </button>
         </div>
       )}
       {status && !status.trusted && (

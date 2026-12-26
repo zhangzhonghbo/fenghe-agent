@@ -301,6 +301,7 @@ pub fn run() {
             localmodel::local_model_probe,
             // 微信桥接（半自动）
             wechat::wx_status,
+            wechat::wx_restart_bridge,
             wechat::wx_current,
             wechat::wx_chats,
             wechat::wx_chats_scroll,

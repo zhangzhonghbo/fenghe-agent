@@ -412,6 +412,7 @@ export const api = {
       extraContext: extraContext ?? null,
       agentId: agentId ?? null,
     }),
+  wxRestartBridge: () => call<{ ok: boolean; restarted: boolean; status: unknown }>("wx_restart_bridge"),
   wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
   wxCurrent: () =>
     call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_current"),

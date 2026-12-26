@@ -1287,3 +1287,49 @@ pub async fn wx_send_to(
 
     Ok(r)
 }
+
+/// 强制重启微信桥接（用户点「重新连接」时调用）
+#[tauri::command]
+pub async fn wx_restart_bridge(lock: tauri::State<'_, WxLock>) -> AppResult<Value> {
+    let a = lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        let _g = a.lock().map_err(|_| AppError::Message("桥接忙".into()))?;
+        // 先看能不能直接用
+        if send_cmd_raw("ping", serde_json::json!({}), 600).is_ok() {
+            let st = send_cmd_raw("status", serde_json::json!({}), 5000)?;
+            return Ok(serde_json::json!({ "ok": true, "restarted": false, "status": st }));
+        }
+        // 杀掉所有实例，清残留
+        let _ = Command::new("pkill").arg("-9").arg("-x").arg("WxBridge").output();
+        std::thread::sleep(Duration::from_millis(600));
+        let (in_dir, out_dir) = bridge_dirs();
+        for d in [&in_dir, &out_dir] {
+            if let Ok(rd) = std::fs::read_dir(d) {
+                for e in rd.flatten() { let _ = std::fs::remove_file(e.path()); }
+            }
+        }
+        let app = bridge_app().ok_or_else(|| {
+            AppError::Message("未找到微信桥接组件（WxBridge）".into())
+        })?;
+        let mut cmd = Command::new("open");
+        cmd.arg("-n").arg("-a").arg(&app).arg("--args").arg("serve")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().map_err(|e| AppError::Message(format!("启动失败: {e}")))?;
+
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(100));
+            if send_cmd_raw("ping", serde_json::json!({}), 400).is_ok() {
+                std::thread::sleep(Duration::from_millis(400));
+                let st = send_cmd_raw("status", serde_json::json!({}), 5000)?;
+                return Ok(serde_json::json!({ "ok": true, "restarted": true, "status": st }));
+            }
+        }
+        Err(AppError::Message(
+            "重连超时。请检查：① 微信是否在运行 ② 系统设置里 WxBridge 是否有「辅助功能」权限".into(),
+        ))
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
