@@ -241,3 +241,45 @@ pub async fn clip_thumb(path: String) -> AppResult<Value> {
         "dataUrl": format!("data:image/jpeg;base64,{b64}"),
     }))
 }
+
+/// 打开系统文件选择框，让用户从任意位置选视频
+#[tauri::command]
+pub fn clip_pick_files() -> AppResult<Value> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"
+set fs to (choose file with prompt "选择视频（可多选）" of type {"mp4","mov","m4v","mkv","webm","avi"} with multiple selections allowed)
+set out to {}
+repeat with f in fs
+  set end of out to (POSIX path of f)
+end repeat
+set AppleScript's text item delimiters to linefeed
+return out as text
+"#;
+        let out = std::process::Command::new("osascript").arg("-e").arg(script).output()
+            .map_err(|e| AppError::Message(format!("打开选择框失败: {e}")))?;
+        if !out.status.success() {
+            // 用户取消
+            return Ok(serde_json::json!({ "ok": false, "paths": [] }));
+        }
+        let txt = String::from_utf8_lossy(&out.stdout).to_string();
+        let paths: Vec<String> = txt.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let mut files: Vec<Value> = Vec::new();
+        for p in paths {
+            let path = std::path::PathBuf::from(&p);
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            files.push(serde_json::json!({
+                "path": p,
+                "name": name,
+                "sizeMb": (size as f64 / 1024.0 / 1024.0 * 10.0).round() / 10.0,
+                "mtime": 0,
+            }));
+        }
+        Ok(serde_json::json!({ "ok": true, "paths": files }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(AppError::Message("当前系统暂不支持系统文件选择".into()))
+    }
+}

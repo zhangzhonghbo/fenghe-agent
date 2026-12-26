@@ -51,13 +51,35 @@ export default function Clip() {
   const [running, setRunning] = useState("");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showAllVideos, setShowAllVideos] = useState(false);
+  const [mine, setMine] = useState<Video[]>(() => {
+    try { return JSON.parse(localStorage.getItem("fh_clip_mine") || "[]"); } catch { return []; }
+  });
 
   const load = useCallback(async () => {
     try {
       const r = await api.clipVideos();
-      setVideos(r.videos ?? []);
+      const ws = (r.videos ?? []) as Video[];
+      // 工作区里的 + 用户自己加的（去重）
+      const saved: Video[] = (() => { try { return JSON.parse(localStorage.getItem("fh_clip_mine") || "[]"); } catch { return []; } })();
+      const seen = new Set(ws.map((x) => x.path));
+      setVideos([...saved.filter((x) => !seen.has(x.path)), ...ws]);
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
   }, [toast]);
+
+  async function addOwn() {
+    try {
+      const r = await api.clipPickFiles();
+      if (!r.ok || r.paths.length === 0) return;
+      const added = r.paths as Video[];
+      const next = [...added, ...mine.filter((m) => !added.some((a) => a.path === m.path))];
+      setMine(next);
+      try { localStorage.setItem("fh_clip_mine", JSON.stringify(next)); } catch { /* ignore */ }
+      setVideos((v) => [...added.filter((a) => !v.some((x) => x.path === a.path)), ...v]);
+      toast("ok", `加了 ${added.length} 个视频`);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
 
   useEffect(() => { load(); }, [load]);
 
@@ -139,13 +161,21 @@ export default function Clip() {
           <div className="mb-2 flex items-center gap-2">
             <span style={{ width: 3, height: 13, background: "var(--accent)", borderRadius: 2 }} />
             <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>选一个视频</span>
-            <span style={{ fontSize: 11, color: "var(--faint)" }}>从工作区里找到的 {videos.length} 个</span>
+            <span style={{ fontSize: 11, color: "var(--faint)" }}>共 {videos.length} 个</span>
+            <button onClick={addOwn} className="ml-auto flex items-center gap-1 rounded-lg"
+              style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+              + 添加我的素材
+            </button>
           </div>
           {videos.length === 0 ? (
             <div className="rounded-xl py-12 text-center" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
               <Film size={24} style={{ color: "var(--faint)", margin: "0 auto 8px" }} />
               <p style={{ fontSize: 12.5, color: "var(--text-dim)" }}>工作区里没有视频</p>
-              <p style={{ fontSize: 11, color: "var(--faint)", marginTop: 4 }}>手绘出片后会自动出现在这里</p>
+              <p style={{ fontSize: 11, color: "var(--faint)", marginTop: 4, marginBottom: 12 }}>手绘出片后会自动出现在这里</p>
+              <button onClick={addOwn} className="rounded-lg"
+                style={{ padding: "6px 16px", fontSize: 12, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+                + 从电脑里选视频
+              </button>
             </div>
           ) : (
             <>

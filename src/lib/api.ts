@@ -521,6 +521,8 @@ export const api = {
       }[];
     }>("hd_list_styles"),
   hdStyleImage: (rel: string) => call<{ ok: boolean; dataUrl: string }>("hd_style_image", { rel }),
+  clipPickFiles: () =>
+    call<{ ok: boolean; paths: { path: string; name: string; sizeMb: number; mtime: number }[] }>("clip_pick_files"),
   clipThumb: (path: string) => call<{ ok: boolean; dataUrl: string }>("clip_thumb", { path }),
   hdCheckEnv: () => call<{ ok: boolean; projectPath: string; missing: string[] }>("hd_check_env"),
   hdGenerateStoryboard: (projectId: string) =>

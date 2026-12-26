@@ -500,6 +500,7 @@ pub fn run() {
             skills::import_skill_from_source,
             skills::get_skill_content,
             // 开发环境
+            clip::clip_pick_files,
             clip::clip_thumb,
             clip::clip_videos,
             clip::clip_probe,
