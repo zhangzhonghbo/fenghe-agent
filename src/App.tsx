@@ -26,6 +26,7 @@ import MemoPage from "./pages/Memo";
 import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import WarRoomPage from "./pages/WarRoom";
+import WxAssistPage from "./pages/WxAssist";
 import HanddrawnPage from "./pages/Handdrawn";
 import ClipPage from "./pages/Clip";
 import GroupOpsPage from "./pages/GroupOps";
@@ -64,6 +65,7 @@ export type RouteKey =
   | "preview"
   | "memo"
   | "warroom"
+  | "wxassist"
   | "groupops"
   | "bizagent"
   | "bizwork"
@@ -118,7 +120,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
 
 /** 简洁模式（默认）：只给老板看的经营模块 */
 const SIMPLE_OK: RouteKey[] = [
-  "ask", "office", "warroom", "wechat", "groupops",
+  "ask", "office", "warroom", "wxassist", "wechat", "groupops",
   "bizagent", "bizwork", "knowledge", "memo", "handdrawn", "clip",
   "settings", "about",
 ];
@@ -346,6 +348,7 @@ function Shell() {
         {route === "memo" && <MemoPage />}
         {route === "agents" && <AgentsPage onNavigate={navigate} />}
         {route === "warroom" && <WarRoomPage />}
+        {route === "wxassist" && <WxAssistPage />}
         {route === "groupops" && <GroupOpsPage />}
         {route === "bizagent" && <AgentListPage onOpen={(id) => { setWorkAgent(id); navigate("bizwork"); }} />}
         {route === "bizwork" && <AgentWorkPage agentId={workAgent} onBack={() => navigate("bizagent")} />}

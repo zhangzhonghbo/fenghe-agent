@@ -11,6 +11,7 @@ mod pipeline;
 mod preview;
 mod replyassist;
 mod wechat;
+mod wxassist;
 mod localmodel;
 mod objection;
 mod assistant;
@@ -221,6 +222,7 @@ pub fn run() {
         .manage(memo::MemoStore(Mutex::new(memo::load_all())))
         .manage(contacts_extra::ExtraStore(Mutex::new(contacts_extra::load_all())))
         .manage(devserver::PreviewServers(Mutex::new(std::collections::HashMap::new())))
+        .manage(wxassist::AssistStore(Mutex::new(wxassist::load_all())))
         .manage(replyassist::ReplyStore::default())
         .manage(wechat::WxLock::default())
         .manage(wechat::AutoState::default())
@@ -300,6 +302,14 @@ pub fn run() {
             localmodel::local_model_status,
             localmodel::local_model_probe,
             // 微信桥接（半自动）
+            wxassist::wx_assist_get,
+            wxassist::wx_assist_set,
+            wxassist::wx_assist_scan,
+            wxassist::wx_assist_read,
+            wxassist::wx_assist_draft,
+            wxassist::wx_assist_send,
+            wxassist::wx_assist_skip,
+            wxassist::wx_assist_auto,
             wechat::wx_status,
             wechat::wx_restart_bridge,
             wechat::wx_current,

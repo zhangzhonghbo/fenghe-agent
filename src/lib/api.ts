@@ -413,6 +413,31 @@ export const api = {
       agentId: agentId ?? null,
     }),
   wxRestartBridge: () => call<{ ok: boolean; restarted: boolean; status: unknown }>("wx_restart_bridge"),
+  // ===== 微信 AI 私助 =====
+  wxAssistGet: () =>
+    call<{
+      ok: boolean;
+      config: {
+        enabled: boolean; autoSend: boolean; intervalMin: number;
+        windowStart: string; windowEnd: string; dailyMax: number;
+        whitelist: string[]; autoBatch: number;
+      };
+      queue: { chatName: string; preview: string; unread: string; tag: string; stage: string; status: string }[];
+      sentToday: number;
+      lastScan: string;
+      invites: Record<string, number>;
+    }>("wx_assist_get"),
+  wxAssistSet: (config: unknown) => call<{ ok: boolean }>("wx_assist_set", { config }),
+  wxAssistScan: () => call<{ ok: boolean; added: number; queue: number; note?: string }>("wx_assist_scan"),
+  wxAssistRead: (chat: string) =>
+    call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_assist_read", { chat }),
+  wxAssistDraft: (chat: string, messages: unknown) =>
+    call<{ ok: boolean; candidates: { text: string; tone?: string }[]; inviteLevel: string; invites: number }>(
+      "wx_assist_draft", { chat, messages }),
+  wxAssistSend: (chat: string, text: string, invited?: boolean) =>
+    call<{ ok: boolean }>("wx_assist_send", { chat, text, invited: invited ?? false }),
+  wxAssistSkip: (chat: string) => call<{ ok: boolean }>("wx_assist_skip", { chat }),
+  wxAssistAuto: () => call<{ ok: boolean; handled: number; note?: string; errors?: string[] }>("wx_assist_auto"),
   wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
   wxCurrent: () =>
     call<{ ok: boolean; chatTitle: string; messages: { kind: string; text: string }[] }>("wx_current"),
