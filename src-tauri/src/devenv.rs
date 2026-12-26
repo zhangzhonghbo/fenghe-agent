@@ -462,6 +462,10 @@ pub fn ensure_dev_projects(app: &AppHandle) -> AppResult<PathBuf> {
 
 // ==================== 项目文件读写（给开发模块的代码编辑器用）====================
 
+pub fn project_path(app: &tauri::AppHandle, name: &str) -> AppResult<std::path::PathBuf> {
+    dev_project_dir(app, name)
+}
+
 fn dev_project_dir(app: &tauri::AppHandle, name: &str) -> AppResult<std::path::PathBuf> {
     let root = ensure_dev_projects(app)?;
     let safe: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();

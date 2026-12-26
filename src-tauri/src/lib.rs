@@ -22,6 +22,7 @@ mod greet;
 mod group;
 mod handdrawn;
 mod devenv;
+mod devserver;
 mod error;
 mod llm;
 mod memo;
@@ -219,6 +220,7 @@ pub fn run() {
         .manage(AppStateStore(Mutex::new(app_state)))
         .manage(memo::MemoStore(Mutex::new(memo::load_all())))
         .manage(contacts_extra::ExtraStore(Mutex::new(contacts_extra::load_all())))
+        .manage(devserver::PreviewServers(Mutex::new(std::collections::HashMap::new())))
         .manage(replyassist::ReplyStore::default())
         .manage(wechat::WxLock::default())
         .manage(wechat::AutoState::default())
@@ -506,6 +508,8 @@ pub fn run() {
             clip::clip_probe,
             clip::clip_plan,
             clip::clip_run,
+            devserver::dev_preview_start,
+            devserver::dev_preview_stop,
             devenv::dev_search,
             devenv::dev_ai_edit,
             devenv::dev_open_folder,

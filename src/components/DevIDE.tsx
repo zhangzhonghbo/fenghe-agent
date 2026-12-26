@@ -18,6 +18,11 @@ export default function DevIDE({ onOpenAI }: { onOpenAI: () => void }) {
   const [busy, setBusy] = useState("");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [pane, setPane] = useState<"code" | "preview">("code");
+  const [url, setUrl] = useState("");
+  const [previewKey, setPreviewKey] = useState(0);
+  const [htmlFiles, setHtmlFiles] = useState<string[]>([]);
+  const [entry, setEntry] = useState("index.html");
 
   const running = processes.filter((p) => p.status === "running").length;
 
@@ -29,6 +34,36 @@ export default function DevIDE({ onOpenAI }: { onOpenAI: () => void }) {
       setCur((c) => c ?? (p?.[0] ?? null));
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
   }, [toast]);
+
+  // 换项目时探测可预览的 html
+  useEffect(() => {
+    setUrl("");
+    setHtmlFiles([]);
+    if (!cur) return;
+    api.devListFiles(cur.name).then((fs) => {
+      const html = fs.filter((f) => !f.isDir && /\.html?$/i.test(f.name)).map((f) => f.path);
+      setHtmlFiles(html);
+      setEntry(html.includes("index.html") ? "index.html" : (html[0] ?? "index.html"));
+      setPane(html.length > 0 ? "preview" : "code");
+    }).catch(() => setPane("code"));
+  }, [cur]);
+
+  async function openPreview() {
+    if (!cur) return;
+    try {
+      const r = await api.devPreviewStart(cur.name, entry);
+      setUrl(r.url);
+      setPreviewKey((k) => k + 1);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // 切到预览且还没起服务 → 自动起
+  useEffect(() => {
+    if (pane === "preview" && cur && !url) openPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pane, cur]);
 
   useEffect(() => {
     load();
@@ -138,13 +173,53 @@ export default function DevIDE({ onOpenAI }: { onOpenAI: () => void }) {
             <div className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: "1px solid var(--line)", background: "var(--surface)" }}>
               <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>{cur.name}</span>
               <span className="rounded" style={{ padding: "0 6px", fontSize: 9.5, background: "var(--surface-3)", color: "var(--muted)" }}>{cur.kind || "项目"}</span>
+              {htmlFiles.length > 0 && (
+                <div className="flex items-center gap-0.5 rounded-lg p-0.5" style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+                  <button onClick={() => setPane("code")} className="rounded"
+                    style={{ padding: "2px 11px", fontSize: 10.5, background: pane === "code" ? "var(--surface)" : "transparent", color: pane === "code" ? "var(--accent)" : "var(--muted)", fontWeight: pane === "code" ? 700 : 500 }}>
+                    代码
+                  </button>
+                  <button onClick={() => { setPane("preview"); if (!url) openPreview(); }} className="rounded"
+                    style={{ padding: "2px 11px", fontSize: 10.5, background: pane === "preview" ? "var(--surface)" : "transparent", color: pane === "preview" ? "var(--ok)" : "var(--muted)", fontWeight: pane === "preview" ? 700 : 500 }}>
+                    预览效果
+                  </button>
+                </div>
+              )}
+              {pane === "preview" && htmlFiles.length > 1 && (
+                <select value={entry} onChange={(e) => { setEntry(e.target.value); setUrl(""); }}
+                  style={{ padding: "2px 6px", fontSize: 10.5, borderRadius: 5, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text-dim)" }}>
+                  {htmlFiles.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+              )}
+              {pane === "preview" && url && (
+                <button onClick={() => { setUrl((u) => u.split("?")[0] + "?t=" + Date.now()); }}
+                  title="刷新预览" className="rounded"
+                  style={{ padding: "2px 9px", fontSize: 10.5, border: "1px solid var(--line)", color: "var(--muted)", display: "flex", alignItems: "center", gap: 3 }}>
+                  <RefreshCw size={10} /> 刷新
+                </button>
+              )}
               <button onClick={onOpenAI} className="ml-auto rounded"
                 style={{ padding: "2px 10px", fontSize: 10.5, color: "var(--violet)", border: "1px solid var(--violet)55", background: "var(--violet)10" }}>
                 ✨ 用 AI 改这个项目
               </button>
             </div>
-            <div style={{ flex: 1, minHeight: 0, padding: 10 }}>
-              <CodeEditor project={cur.name} />
+            <div style={{ flex: 1, minHeight: 0, padding: pane === "preview" ? 0 : 10 }}>
+              {pane === "code" ? (
+                <CodeEditor project={cur.name} />
+              ) : url ? (
+                <iframe
+                  key={previewKey}
+                  src={url}
+                  title="项目预览"
+                  style={{ width: "100%", height: "100%", border: "none", background: "#fff" }}
+                  sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups"
+                />
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-2" style={{ color: "var(--faint)" }}>
+                  <Loader2 size={20} className="animate-spin" />
+                  <span style={{ fontSize: 11.5 }}>正在打开预览…</span>
+                </div>
+              )}
             </div>
           </>
         ) : (
