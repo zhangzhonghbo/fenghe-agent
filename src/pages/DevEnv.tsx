@@ -17,6 +17,7 @@ import { Empty, Markdown, Modal, OutputChips, useToast } from "../components/UI"
 import EngineBar, { engineRequestFields } from "../components/EngineBar";
 import WorkspacePanel from "../components/WorkspacePanel";
 import CodeEditor from "../components/CodeEditor";
+import DevIDE from "../components/DevIDE";
 import { useWorkspaceHistory } from "../lib/workspace-history";
 import { History, MessageSquarePlus, Trash2 } from "lucide-react";
 import type { ChatMessage, DevEnvInfo, DevProcessInfo, DevProject } from "../lib/types";
@@ -58,6 +59,7 @@ export default function DevEnv() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [runTarget, setRunTarget] = useState<DevProject | null>(null);
   const [editTarget, setEditTarget] = useState<DevProject | null>(null);
+  const [view, setView] = useState<"ide" | "ai">("ide");
   const [runCmd, setRunCmd] = useState("");
   const [runOut, setRunOut] = useState("");
   const [runBg, setRunBg] = useState(false);
@@ -230,7 +232,37 @@ export default function DevEnv() {
   const running = processes.filter((p) => p.status === "running").length;
 
   return (
-    <div className="ws-page">
+    <div className="ws-page" style={{ display: "flex", flexDirection: "column" }}>
+      {/* 视图切换 */}
+      <div className="flex items-center gap-1 px-3 py-1.5 shrink-0"
+        style={{ background: "var(--surface)", borderBottom: "1px solid var(--line)" }}>
+        <button onClick={() => setView("ide")}
+          className="rounded-md"
+          style={{
+            padding: "4px 14px", fontSize: 12,
+            background: view === "ide" ? "var(--accent)" : "transparent",
+            color: view === "ide" ? "#fff" : "var(--muted)",
+            fontWeight: view === "ide" ? 700 : 500,
+          }}>代码工作台</button>
+        <button onClick={() => setView("ai")}
+          className="rounded-md"
+          style={{
+            padding: "4px 14px", fontSize: 12,
+            background: view === "ai" ? "var(--accent)" : "transparent",
+            color: view === "ai" ? "#fff" : "var(--muted)",
+            fontWeight: view === "ai" ? 700 : 500,
+          }}>AI 开发对话</button>
+        <span className="ml-auto" style={{ fontSize: 10.5, color: "var(--faint)" }}>
+          {view === "ide" ? "左边选项目 · 中间看代码 · 右边运行" : "用一句话让 AI 帮你写/改/排错"}
+        </span>
+      </div>
+
+      {view === "ide" ? (
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <DevIDE onOpenAI={() => setView("ai")} />
+        </div>
+      ) : (
+      <>
       <div className="ws-main">
         {/* 环境监测条 */}
         <div className="env-strip">
@@ -546,6 +578,8 @@ export default function DevEnv() {
           toast("ok", `已附带 ${p.split("/").pop()}`);
         }}
       />
+      </>
+      )}
     </div>
   );
 }
