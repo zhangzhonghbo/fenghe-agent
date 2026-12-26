@@ -20,6 +20,7 @@ lite = []
 # 完整版（默认构建不带这个 feature，保持向后兼容）
 
 [dependencies]
+plist = "1.10"
 sha2 = "0.10"
 base64 = "0.22"
 tauri = { version = "2", features = ["macos-private-api"] }

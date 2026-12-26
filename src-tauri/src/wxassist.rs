@@ -65,6 +65,10 @@ pub struct AssistData {
     pub sent_today: usize,
     pub last_scan: String,
     pub last_tick: String,
+    /// 会话名 -> 上次处理时最后一条消息（用于识别"开着会话来新消息"）
+    pub last_msg: HashMap<String, String>,
+    /// 通知读取诊断（给界面显示）
+    pub notify_diag: String,
 }
 
 pub struct AssistStore(pub Mutex<AssistData>);
@@ -341,6 +345,7 @@ pub async fn wx_assist_send(
         if d.sent_day != today { d.sent_day = today; d.sent_today = 0; }
         d.sent_today += 1;
         d.handled.insert(chat.clone(), chrono::Local::now().to_rfc3339());
+        d.last_msg.insert(chat.clone(), text.clone());
         if invited.unwrap_or(false) {
             *d.invites.entry(chat.clone()).or_insert(0) += 1;
         }
@@ -445,6 +450,7 @@ pub async fn wx_assist_auto(
             if d.sent_day != today { d.sent_day = today; d.sent_today = 0; }
             d.sent_today += 1;
             d.handled.insert(chat.clone(), chrono::Local::now().to_rfc3339());
+            d.last_msg.insert(chat.clone(), text.clone());
             if invited { *d.invites.entry(chat.clone()).or_insert(0) += 1; }
             d.queue.retain(|q| q.chat_name != chat);
             let _ = save(&d);
@@ -458,38 +464,116 @@ pub async fn wx_assist_auto(
 
 // ==================== 后端定时循环（不依赖界面是否打开）====================
 
-fn scan_once(app: &tauri::AppHandle) -> AppResult<usize> {
+fn scan_once(app: &tauri::AppHandle) -> AppResult<Value> {
     use tauri::Manager;
     let lock = app.state::<crate::wechat::WxLock>();
     let a = lock.0.clone();
-    let chats = crate::wechat::run_bridge_public(&a, &["list".into()], 20)?;
-    let list = chats.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+
+    // ① 先在「不加锁」的情况下把所有 bridge 读取做完（避免长时间持锁卡界面）
+    //    - 滚到顶读一遍
+    //    - 再滚到底读一遍（合并，扩大覆盖）
+    //    - 读当前打开的会话
+    // ⓿ 优先用系统通知：客户发消息 → 通知库有记录（比列表可靠、无需滚动/点开）
+    let (notices, notify_note) = recent_wechat_messages_diag(30);
+    let notice_count = notices.len();
+
+    let mut seen: Vec<(String, String, String)> = Vec::new(); // (name, preview, unread)
+    for (n, pv) in &notices {
+        seen.push((n.clone(), pv.clone(), "[通知]".into()));
+    }
+    let _ = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": 30 }), 15);
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let mut merge = |r: Value, seen: &mut Vec<(String, String, String)>| {
+        if let Some(list) = r.get("chats").and_then(|c| c.as_array()) {
+            for c in list {
+                let n = c.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if n.is_empty() || seen.iter().any(|(x, _, _)| *x == n) { continue; }
+                seen.push((
+                    n,
+                    c.get("preview").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    c.get("unread").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                ));
+            }
+        }
+    };
+    if let Ok(r) = crate::wechat::run_bridge_public(&a, &["list".into()], 20) { merge(r, &mut seen); }
+    if let Ok(r) = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": -6 }), 15) {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        merge(r, &mut seen);
+    }
+    // 滚回顶部，别把用户的列表留在下面
+    let _ = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": 30 }), 12);
+
+    let cur = crate::wechat::run_bridge_public(&a, &["current".into()], 15).ok();
+
+    // ② 再一次性加锁，写队列
     let greet = app.state::<crate::greet::GreetStore>();
     let st = app.state::<AssistStore>();
     let mut d = st.0.lock().unwrap();
     let cfg = d.config.clone();
-    if !cfg.enabled { return Ok(0); }
+    if !cfg.enabled {
+        return Ok(serde_json::json!({"added":0,"seen":seen.len(),"note":"未开启"}));
+    }
+
     let mut added = 0;
-    for c in &list {
-        let name = c.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let preview = c.get("preview").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let unread = c.get("unread").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        if name.is_empty() { continue; }
-        if preview.contains(": ") || name.contains("群") { continue; }
-        if d.queue.iter().any(|q| q.chat_name == name) { continue; }
-        let (ok, tag, stage) = is_allowed(&name, &cfg, &greet);
-        if !ok { continue; }
-        if !unread.contains('[') { continue; }
+    let mut skip_group = 0;
+    let mut skip_nowhite = 0;
+    let mut skip_nounread = 0;
+
+    for (name, preview, unread) in &seen {
+        if preview.contains(": ") || name.contains("群") { skip_group += 1; continue; }
+        if d.queue.iter().any(|q| q.chat_name == *name) { continue; }
+        let (ok, tag, stage) = is_allowed(name, &cfg, &greet);
+        if !ok { skip_nowhite += 1; continue; }
+        if !unread.contains('[') { skip_nounread += 1; continue; }
         d.queue.push(QueueItem {
-            chat_name: name, preview, unread,
+            chat_name: name.clone(),
+            preview: preview.clone(),
+            unread: unread.clone(),
             first_seen: chrono::Local::now().to_rfc3339(),
             tag, stage, status: "pending".into(),
         });
         added += 1;
     }
+
+    // ③ 当前打开的会话：客户刚发、没形成未读红点时也要抓
+    if let Some(cur) = cur {
+        let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        if !title.is_empty() && !title.contains("群") && !d.queue.iter().any(|q| q.chat_name == title) {
+            let last = cur.get("messages").and_then(|m| m.as_array())
+                .and_then(|arr| arr.iter().rev().find_map(|m| {
+                    let k = m.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                    if k == "text" { m.get("text").and_then(|t| t.as_str()).map(|s| s.trim().to_string()) } else { None }
+                }))
+                .unwrap_or_default();
+            let prev = d.last_msg.get(&title).cloned().unwrap_or_default();
+            let (ok, tag, stage) = is_allowed(&title, &cfg, &greet);
+            if ok && !last.is_empty() && last != prev {
+                d.queue.push(QueueItem {
+                    chat_name: title.clone(),
+                    preview: last.chars().take(40).collect::<String>(),
+                    unread: "[当前会话]".into(),
+                    first_seen: chrono::Local::now().to_rfc3339(),
+                    tag, stage, status: "pending".into(),
+                });
+                added += 1;
+            }
+        }
+    }
+
     d.last_scan = chrono::Local::now().to_rfc3339();
+    d.notify_diag = notify_note.clone();
     let _ = save(&d);
-    Ok(added)
+    Ok(serde_json::json!({
+        "noticeNote": notify_note,
+        "added": added,
+        "seen": seen.len(),
+        "notice": notice_count,
+        "skipGroup": skip_group,
+        "skipNoWhite": skip_nowhite,
+        "skipNoUnread": skip_nounread,
+        "queue": d.queue.len(),
+    }))
 }
 
 fn send_no_state(app: &tauri::AppHandle, chat: &str) -> AppResult<()> {
@@ -512,16 +596,19 @@ pub fn tick(app: &tauri::AppHandle, force: bool) -> AppResult<Value> {
             .map(|q| q.chat_name.clone()).collect::<Vec<_>>(), sent)
     };
     if !cfg.enabled { return Ok(serde_json::json!({"ok":true,"skipped":"未开启"})); }
-    if !force && !in_window(&cfg) { return Ok(serde_json::json!({"ok":true,"skipped":"不在时间窗"})); }
 
-    // 巡检
-    let added = scan_once(app).unwrap_or(0);
+    // 巡检始终执行（发现消息不受时间窗限制，只是不发送）
+    let scan = scan_once(app).unwrap_or_else(|_| serde_json::json!({"added":0}));
+    let added = scan.get("added").and_then(|v| v.as_u64()).unwrap_or(0);
 
     if !cfg.auto_send {
-        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"mode":"draft"}));
+        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"mode":"draft","scan":scan}));
+    }
+    if !force && !in_window(&cfg) {
+        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"skipped":"不在时间窗（只发现不发送）","scan":scan}));
     }
     if sent_today >= cfg.daily_max {
-        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"skipped":"已达今日上限"}));
+        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"skipped":"已达今日上限","scan":scan}));
     }
 
     // 逐条自动回复
@@ -577,6 +664,7 @@ pub fn tick(app: &tauri::AppHandle, force: bool) -> AppResult<Value> {
             if d.sent_day != today { d.sent_day = today; d.sent_today = 0; }
             d.sent_today += 1;
             d.handled.insert(chat.clone(), chrono::Local::now().to_rfc3339());
+            d.last_msg.insert(chat.clone(), text.clone());
             if invited { *d.invites.entry(chat.clone()).or_insert(0) += 1; }
             d.queue.retain(|q| q.chat_name != chat);
             let _ = save(&d);
@@ -591,7 +679,10 @@ pub fn tick(app: &tauri::AppHandle, force: bool) -> AppResult<Value> {
 /// 启动后端循环：每 30 秒看一次，到了间隔就跑一轮
 pub fn start_loop(app: tauri::AppHandle) {
     std::thread::spawn(move || {
+        // 心跳：证明循环真的在跑（便于诊断）
+        let hb = crate::paths::app_data_dir().join("wx_assist_heartbeat.txt");
         loop {
+            let _ = std::fs::write(&hb, format!("{}", chrono::Local::now().to_rfc3339()));
             std::thread::sleep(std::time::Duration::from_secs(30));
             let should = {
                 use tauri::Manager;
@@ -606,6 +697,7 @@ pub fn start_loop(app: tauri::AppHandle) {
                 }
             };
             if !should { continue; }
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {}));
             {
                 use tauri::Manager;
                 let st = app.state::<AssistStore>();
@@ -616,7 +708,9 @@ pub fn start_loop(app: tauri::AppHandle) {
             let app2 = app.clone();
             let _ = tauri::async_runtime::spawn(async move {
                 let _ = tokio::task::spawn_blocking(move || {
-                    let _ = tick(&app2, false);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _ = tick(&app2, false);
+                    }));
                 }).await;
             });
         }
@@ -629,4 +723,207 @@ pub async fn wx_assist_run_now(app: tauri::AppHandle) -> AppResult<Value> {
     tauri::async_runtime::spawn_blocking(move || tick(&app, true))
         .await
         .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
+}
+
+/// 兜底：把微信当前打开的会话直接抓进队列（不依赖未读/扫描）
+#[tauri::command]
+pub async fn wx_assist_grab_current(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, crate::wechat::WxLock>,
+) -> AppResult<Value> {
+    use tauri::Manager;
+    let a = lock.0.clone();
+    let cur = tauri::async_runtime::spawn_blocking(move || {
+        crate::wechat::run_bridge_public(&a, &["current".into()], 20)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("任务失败: {e}")))??;
+
+    let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    if title.is_empty() {
+        return Err(AppError::Message("微信里没有打开的会话".into()));
+    }
+    if title.contains("群") {
+        return Err(AppError::Message("这是群聊，私助不处理群消息".into()));
+    }
+    let last = cur.get("messages").and_then(|m| m.as_array())
+        .and_then(|arr| arr.iter().rev().find_map(|m| {
+            let k = m.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            if k == "text" { m.get("text").and_then(|t| t.as_str()).map(|s| s.trim().to_string()) } else { None }
+        }))
+        .unwrap_or_default();
+
+    let st = app.state::<AssistStore>();
+    let mut d = st.0.lock().unwrap();
+    let (tag, stage) = {
+        let greet = app.state::<crate::greet::GreetStore>();
+        let (_, t, s2) = is_allowed(&title, &d.config.clone(), &greet);
+        (t, s2)
+    };
+    d.queue.retain(|q| q.chat_name != title);
+    d.queue.push(QueueItem {
+        chat_name: title.clone(),
+        preview: last.chars().take(60).collect::<String>(),
+        unread: "[手动抓取]".into(),
+        first_seen: chrono::Local::now().to_rfc3339(),
+        tag, stage, status: "pending".into(),
+    });
+    let _ = save(&d);
+    Ok(serde_json::json!({ "ok": true, "chat": title, "queue": d.queue.len() }))
+}
+
+// ==================== 读 macOS 通知库（更可靠的"谁发来消息"来源）====================
+
+fn notify_db() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    std::path::Path::new(&home).join("Library/Group Containers/group.com.apple.usernoted/db2/db")
+}
+
+fn sql_string(v: &str) -> String {
+    v.replace('\'', "''")
+}
+
+/// 调试：看通知库里微信通知的真实字段
+#[tauri::command]
+pub fn wx_notify_debug() -> AppResult<Value> {
+    let db = notify_db();
+    if !db.exists() {
+        return Ok(serde_json::json!({"ok": false, "error": "通知库文件不存在"}));
+    }
+    let out = std::process::Command::new("/usr/bin/sqlite3")
+        .arg(&db)
+        .arg("select hex(data) from record where app_id like '%xinWeChat%' order by delivered_date desc limit 3;")
+        .output()
+        .map_err(|e| AppError::Message(format!("{e}")))?;
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    if !out.status.success() {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "error": err.trim(),
+            "hint": "需要在 系统设置→隐私与安全性→完全磁盘访问权限 里勾选本软件和 WxBridge",
+        }));
+    }
+    let txt = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut samples: Vec<Value> = Vec::new();
+    for line in txt.lines().take(3) {
+        let hexs = line.trim();
+        if hexs.is_empty() { continue; }
+        let bytes = hex_to_bytes(hexs);
+        if let Ok(pl) = plist::Value::from_reader(std::io::Cursor::new(bytes)) {
+            let mut keys: Vec<String> = Vec::new();
+            if let Some(d) = pl.as_dictionary() {
+                for (k, v) in d.iter() {
+                    let sval = match v {
+                        plist::Value::String(s) => s.clone(),
+                        other => format!("{other:?}"),
+                    };
+                    keys.push(format!("{k} = {}", sval.chars().take(60).collect::<String>()));
+                }
+            }
+            samples.push(serde_json::json!({ "keys": keys }));
+        }
+    }
+    Ok(serde_json::json!({ "ok": true, "count": samples.len(), "samples": samples }))
+}
+
+fn hex_to_bytes(h: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(h.len() / 2);
+    let b = h.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap_or(0) as u8;
+        let lo = (b[i + 1] as char).to_digit(16).unwrap_or(0) as u8;
+        out.push(hi * 16 + lo);
+        i += 2;
+    }
+    out
+}
+
+/// 从通知 data(plist) 里提取 标题/正文
+fn parse_notification(bytes: Vec<u8>) -> Option<(String, String)> {
+    let pl = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+    let dict = pl.as_dictionary()?;
+    let get = |names: &[&str]| -> Option<String> {
+        for n in names {
+            if let Some(v) = dict.get(*n) {
+                if let Some(s) = v.as_string() {
+                    if !s.trim().is_empty() { return Some(s.trim().to_string()); }
+                }
+            }
+        }
+        // 再扫一层：req / app 等嵌套字典
+        for (_, v) in dict.iter() {
+            if let Some(d2) = v.as_dictionary() {
+                for n in names {
+                    if let Some(s) = d2.get(*n).and_then(|x| x.as_string()) {
+                        if !s.trim().is_empty() { return Some(s.trim().to_string()); }
+                    }
+                }
+            }
+        }
+        None
+    };
+    let title = get(&["titl", "title", "TITLE", "sender", "subt", "subtitle"])?;
+    let body = get(&["body", "bdoy", "BODY", "message", "text"]).unwrap_or_default();
+    Some((title, body))
+}
+
+/// 读最近 N 分钟的微信通知，返回 (会话名, 消息预览)
+pub fn recent_wechat_messages_diag(minutes: i64) -> (Vec<(String, String)>, String) {
+    let db = notify_db();
+    if !db.exists() { return (vec![], "通知库文件不存在".into()); }
+    // macOS 通知库的 delivered_date 是 Core Data 时间（2001-01-01 起算的秒）
+    let sql = format!(
+        "select hex(data) from record where app_id like '%xinWeChat%' and delivered_date > (strftime('%s','now') - 978307200 - {}) order by delivered_date desc limit 50;",
+        minutes * 60
+    );
+    let out = match std::process::Command::new("/usr/bin/sqlite3").arg(&db).arg(&sql).output() {
+        Ok(o) => o,
+        Err(e) => return (vec![], format!("sqlite3 启动失败: {e}")),
+    };
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let short: String = err.chars().take(120).collect();
+        return (vec![], if short.is_empty() { "sqlite3 返回失败（多半没有完全磁盘访问权限）".into() } else { short });
+    }
+    let txt = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut res: Vec<(String, String)> = Vec::new();
+    for line in txt.lines() {
+        let hexs = line.trim();
+        if hexs.is_empty() { continue; }
+        if let Some((title, body)) = parse_notification(hex_to_bytes(hexs)) {
+            if title.is_empty() { continue; }
+            // "张三: 消息内容" 这种格式，拆出名字
+            let (name, preview) = if let Some(pos) = title.find(':') {
+                (title[..pos].trim().to_string(), title[pos + 1..].trim().to_string())
+            } else {
+                (title.clone(), body.clone())
+            };
+            let preview = if preview.is_empty() { body } else { preview };
+            if res.iter().any(|(n, _)| *n == name) { continue; }
+            res.push((name, preview));
+        }
+    }
+    let _ = sql_string("");
+    let note = if res.is_empty() {
+        // 详细探测：到底是"没通知"还是"查询条件不对"
+        let probe = |sql: &str| -> String {
+            std::process::Command::new("/usr/bin/sqlite3")
+                .arg(&db).arg(sql).output().ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|| "err".into())
+        };
+        let total = probe("select count(*) from record;");
+        let wx_all = probe("select count(*) from record where app_id like '%eChat%';");
+        let latest = probe("select datetime(max(delivered_date)+978307200,'unixepoch','localtime') from record where app_id like '%eChat%';");
+        let apps = probe("select distinct app_id from record where app_id like '%eChat%' limit 3;");
+        format!("可读库 | 总通知{total} | 微信类{wx_all} | 最新[{latest}] | app_id[{apps}]")
+    } else {
+        format!("读到 {} 条微信通知", res.len())
+    };
+    (res, note)
+}
+
+pub fn recent_wechat_messages(minutes: i64) -> Vec<(String, String)> {
+    recent_wechat_messages_diag(minutes).0
 }

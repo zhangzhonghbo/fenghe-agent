@@ -314,6 +314,8 @@ pub fn run() {
             wxassist::wx_assist_skip,
             wxassist::wx_assist_auto,
             wxassist::wx_assist_run_now,
+            wxassist::wx_assist_grab_current,
+            wxassist::wx_notify_debug,
             wechat::wx_status,
             wechat::wx_restart_bridge,
             wechat::wx_current,

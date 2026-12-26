@@ -20,6 +20,11 @@ const STAGE_CN: Record<string, string> = {
 /** 微信 AI 私助：盯着客户来问，准备好回复（草稿/自动开关） */
 export default function WxAssist() {
   const toast = useToast();
+  const [follow, setFollow] = useState<boolean>(() => {
+    try { return localStorage.getItem("fh_wx_follow") === "1"; } catch { return false; }
+  });
+  const seenRef = useRef<Record<string, string>>({});
+
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [queue, setQueue] = useState<Item[]>([]);
   const [sentToday, setSentToday] = useState(0);
@@ -44,11 +49,37 @@ export default function WxAssist() {
       setCfg(r.config);
       setQueue(r.queue ?? []);
       setSentToday(r.sentToday ?? 0);
+      setNotifyDiag((r as unknown as { notifyDiag?: string }).notifyDiag ?? "");
       setLastScan(r.lastScan ?? "");
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
   }, [toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  // 自动跟随：每 10 秒看一次微信当前会话，客户发新消息就立刻准备回复
+  useEffect(() => {
+    if (!follow) return;
+    const tick = async () => {
+      try {
+        const cur = await api.wxCurrent();
+        const title = (cur as unknown as { chatTitle?: string }).chatTitle ?? "";
+        if (!title || title.includes("群")) return;
+        const msgs = ((cur as unknown as { messages?: { kind: string; text: string }[] }).messages ?? [])
+          .filter((m) => m.kind === "text");
+        const last = msgs.length ? msgs[msgs.length - 1].text.trim() : "";
+        if (!last) return;
+        if (seenRef.current[title] === last) return;
+        const first = !(title in seenRef.current);
+        seenRef.current[title] = last;
+        if (first) return; // 第一次只记录，不打扰
+        if (openChat === title) return;
+        await openAndDraft({ chatName: title, preview: last, unread: "", tag: "", stage: "", status: "pending" });
+        toast("ok", `「${title}」来新消息，已准备好回复`);
+      } catch { /* 微信不在或没开会话，忽略 */ }
+    };
+    const t = window.setInterval(tick, 10000);
+    return () => window.clearInterval(t);
+  }, [follow, openChat]);
 
   // 开启后按间隔自动巡检（草稿模式只入队；自动模式会直接发）
   useEffect(() => {
@@ -105,6 +136,32 @@ export default function WxAssist() {
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
   }
 
+  const [diag, setDiag] = useState("");
+  const [notifyDiag, setNotifyDiag] = useState("");
+
+  async function checkNotify() {
+    try {
+      const r = await api.wxNotifyDebug();
+      if (!r.ok) {
+        toast("error", `${r.error ?? "读不到通知库"}${r.hint ? " · " + r.hint : ""}`);
+        return;
+      }
+      const first = r.samples?.[0]?.keys?.slice(0, 6).join(" | ") ?? "";
+      toast("ok", `通知库可读，最近 ${r.count} 条微信通知`);
+      if (first) setDiag("通知字段: " + first);
+    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function grabCurrent() {
+    setBusy("grab");
+    try {
+      const r = await api.wxAssistGrab();
+      toast("ok", `已抓取「${r.chat}」`);
+      load();
+    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(""); }
+  }
+
   async function scan() {
     setBusy("scan");
     try {
@@ -112,6 +169,9 @@ export default function WxAssist() {
       if (r.skipped) toast("error", r.skipped);
       else if ((r.sent ?? 0) > 0) toast("ok", `已自动回 ${r.sent} 条，新增 ${r.added ?? 0} 条待处理`);
       else toast("ok", `巡检完成，新增 ${r.added ?? 0} 条待处理`);
+      if (r.scan) {
+        setDiag(`扫到 ${r.scan.seen ?? 0} 个会话 · 群聊跳过 ${r.scan.skipGroup ?? 0} · 不在名单 ${r.scan.skipNoWhite ?? 0} · 无未读 ${r.scan.skipNoUnread ?? 0}`);
+      }
       if ((r.errors ?? []).length > 0) toast("error", (r.errors ?? []).join("；"));
       load();
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
@@ -188,6 +248,22 @@ export default function WxAssist() {
           {cfg?.autoSend ? "⚡ 自动发送" : "✍ 草稿模式"}
         </button>
 
+        <button onClick={() => {
+          const next = !follow;
+          setFollow(next);
+          try { localStorage.setItem("fh_wx_follow", next ? "1" : "0"); } catch { /* ignore */ }
+          toast(next ? "ok" : "info", next ? "已开启跟随：你打开哪个客户，它就来新消息时自动准备回复" : "已关闭跟随");
+        }}
+          className="flex items-center gap-1 rounded-full"
+          style={{
+            padding: "3px 12px", fontSize: 11, fontWeight: 700,
+            background: follow ? "var(--violet)" : "var(--surface-2)",
+            color: follow ? "#fff" : "var(--muted)",
+            border: "1px solid var(--line)",
+          }}>
+          {follow ? "👀 跟随中" : "👀 跟随当前会话"}
+        </button>
+
         <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
           每 {cfg?.intervalMin ?? 15} 分钟巡检 · {cfg?.windowStart}-{cfg?.windowEnd} · 今日已回 {sentToday}/{cfg?.dailyMax}
         </span>
@@ -196,6 +272,11 @@ export default function WxAssist() {
           <button onClick={() => setShowCfg((v) => !v)} className="rounded-lg"
             style={{ padding: "4px 10px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
             <Settings2 size={11} /> 设置
+          </button>
+          <button onClick={grabCurrent} disabled={!!busy}
+            className="rounded-lg"
+            style={{ padding: "4px 10px", fontSize: 11, border: "1px solid var(--violet)55", color: "var(--violet)", background: "var(--violet)10" }}>
+            抓当前会话
           </button>
           <button onClick={scan} disabled={!!busy}
             className="flex items-center gap-1 rounded-lg"
@@ -235,6 +316,24 @@ export default function WxAssist() {
             <input type="number" min={1} max={10} value={cfg.autoBatch} onChange={(e) => saveCfg({ autoBatch: Number(e.target.value) || 3 })}
               style={{ width: 80, padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" }} />
           </label>
+          {/* 通知权限检查 */}
+          <div style={{ width: "100%", marginTop: 6, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
+            <div className="flex items-center gap-2">
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text)" }}>通知读取（更可靠的发现方式）</span>
+              <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+                客户发消息时系统会记通知，读它就不依赖微信窗口
+              </span>
+              <button onClick={checkNotify} className="ml-auto rounded"
+                style={{ padding: "3px 11px", fontSize: 10.5, fontWeight: 600, background: "var(--violet)", color: "#fff" }}>
+                检查权限
+              </button>
+            </div>
+            <p style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 4, lineHeight: 1.7 }}>
+              需要在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」里勾选本软件和 WxBridge，然后重启软件。
+              {notifyDiag && <><br /><b style={{ color: notifyDiag.includes("读到") ? "var(--ok)" : "var(--warn)" }}>当前状态：{notifyDiag}</b></>}
+            </p>
+          </div>
+
           {/* 手动白名单 */}
           <div style={{ width: "100%", marginTop: 6, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
             <div className="flex items-center gap-2 mb-1.5">
@@ -449,6 +548,9 @@ export default function WxAssist() {
             </div>
           )}
 
+          {diag && (
+            <p className="mt-3 text-center" style={{ fontSize: 10.5, color: "var(--faint)" }}>{diag}</p>
+          )}
           <p className="mt-4 flex items-center justify-center gap-1" style={{ fontSize: 10.5, color: "var(--faint)" }}>
             <Clock size={10} />
             {lastScan ? `上次巡检：${new Date(lastScan).toLocaleTimeString("zh-CN")}` : "还没巡检过"}

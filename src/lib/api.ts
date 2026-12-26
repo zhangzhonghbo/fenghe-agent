@@ -424,6 +424,7 @@ export const api = {
       };
       queue: { chatName: string; preview: string; unread: string; tag: string; stage: string; status: string }[];
       sentToday: number;
+      notifyDiag?: string;
       lastScan: string;
       invites: Record<string, number>;
     }>("wx_assist_get"),
@@ -437,7 +438,9 @@ export const api = {
   wxAssistSend: (chat: string, text: string, invited?: boolean) =>
     call<{ ok: boolean }>("wx_assist_send", { chat, text, invited: invited ?? false }),
   wxAssistSkip: (chat: string) => call<{ ok: boolean }>("wx_assist_skip", { chat }),
-  wxAssistRunNow: () => call<{ ok: boolean; added?: number; sent?: number; skipped?: string; errors?: string[] }>("wx_assist_run_now"),
+  wxNotifyDebug: () => call<{ ok: boolean; count?: number; samples?: { keys: string[] }[]; error?: string; hint?: string }>("wx_notify_debug"),
+  wxAssistGrab: () => call<{ ok: boolean; chat: string; queue: number }>("wx_assist_grab_current"),
+  wxAssistRunNow: () => call<{ ok: boolean; added?: number; sent?: number; skipped?: string; errors?: string[]; scan?: { seen?: number; skipGroup?: number; skipNoWhite?: number; skipNoUnread?: number; queue?: number } }>("wx_assist_run_now"),
   wxAssistAuto: () => call<{ ok: boolean; handled: number; note?: string; errors?: string[] }>("wx_assist_auto"),
   wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
   wxCurrent: () =>
