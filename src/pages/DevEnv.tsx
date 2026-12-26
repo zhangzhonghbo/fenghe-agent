@@ -35,10 +35,10 @@ const TEMPLATES = [
 ];
 
 const QUICK = [
-  { icon: "🔍", label: "巡检开发工具链", hint: "巡检本机开发工具链，列出缺失项与安装建议" },
-  { icon: "🐍", label: "创建 Python 数据脚本", hint: "创建一个 Python 数据处理脚本并运行验证" },
-  { icon: "🌐", label: "搭建 FastAPI 接口服务", hint: "用 FastAPI 搭建一个接口服务并运行测试" },
-  { icon: "🖥️", label: "构建交互式 Web 原型", hint: "构建一个交互式 Web 原型页面" },
+  { icon: "🌐", label: "做个网页", hint: "在当前项目里做一个网页：包含标题、一段说明、一个按钮，点击后弹出提示。用单文件 HTML 写。" },
+  { icon: "🐛", label: "帮我排错", hint: "我把报错贴上来，你帮我定位原因并给出修复方案：\n" },
+  { icon: "🔌", label: "加个接口", hint: "给当前项目加一个接口：接收 JSON 并返回处理结果，同时写一个测试。" },
+  { icon: "📖", label: "解释这段代码", hint: "解释当前项目的主要逻辑，用中文说清楚每个文件干什么、数据怎么流动。" },
 ];
 
 export default function DevEnv() {
@@ -60,6 +60,8 @@ export default function DevEnv() {
   const [runTarget, setRunTarget] = useState<DevProject | null>(null);
   const [editTarget, setEditTarget] = useState<DevProject | null>(null);
   const [view, setView] = useState<"ide" | "ai">("ide");
+  const [envOpen, setEnvOpen] = useState(false);
+  const [curProject, setCurProject] = useState("");
   const [runCmd, setRunCmd] = useState("");
   const [runOut, setRunOut] = useState("");
   const [runBg, setRunBg] = useState(false);
@@ -82,6 +84,11 @@ export default function DevEnv() {
     const t = window.setInterval(() => api.listProcesses().then(setProcesses).catch(() => {}), 5000);
     return () => window.clearInterval(t);
   }, [refreshKey]);
+
+  // 记住当前项目（AI 对话用它做上下文）
+  useEffect(() => {
+    if (!curProject && projects.length > 0) setCurProject(projects[0].name);
+  }, [projects]);
 
   // 智能体卡片带来的配置
   useEffect(() => {
@@ -207,7 +214,8 @@ export default function DevEnv() {
     setBusy("chat");
     try {
       const res = await api.runAgentTurn({
-        prompt: attach.length ? `${text}\n\n（附带本地文件：${attach.join("、")}）` : text,
+        prompt: (curProject ? `【当前项目：${curProject}】所有新建/修改的文件都放在 dev_projects/${curProject}/ 下。\n\n` : "") +
+          (attach.length ? `${text}\n\n（附带本地文件：${attach.join("、")}）` : text),
         sessionId: `dev-${Date.now()}`,
         model: "",
         history,
@@ -264,55 +272,38 @@ export default function DevEnv() {
       ) : (
       <>
       <div className="ws-main">
-        {/* 环境监测条 */}
-        <div className="env-strip">
-          <span className="env-label">
-            <Cpu size={14} />
-            技术开发环境实时监测：
+        {/* 环境：一行摘要，需要时展开 */}
+        <div className="flex items-center gap-2 px-1 pb-2 shrink-0">
+          <span className="flex items-center gap-1.5">
+            {(() => {
+              const tools = env?.tools ?? [];
+              const missing = tools.filter((t) => !t.installed);
+              return missing.length === 0
+                ? <><CheckCircle2 size={13} className="ok-ic" /><span style={{ fontSize: 11.5, color: "var(--ok)" }}>开发环境正常</span></>
+                : <><XCircle size={13} className="bad-ic" /><span style={{ fontSize: 11.5, color: "var(--warn)" }}>缺 {missing.length} 个工具</span></>;
+            })()}
           </span>
-          {(env?.tools ?? []).map((t) => (
-            <span className="env-chip" key={t.name} title={`${t.displayName} · ${t.installed ? t.version || t.path : "未安装"}`}>
-              {t.installed ? <CheckCircle2 size={12} className="ok-ic" /> : <XCircle size={12} className="bad-ic" />}
-              {t.displayName}
-              <span className="val">{t.installed ? t.version || "已安装" : "未安装"}</span>
-            </span>
-          ))}
-          <div className="spacer" />
-          <button className="btn ghost sm" onClick={loadAll} style={{ height: 26, fontSize: 11.5 }}>
-            <RefreshCw size={12} />
-            重新检测
+          <button onClick={() => setEnvOpen((v) => !v)}
+            style={{ fontSize: 10.5, color: "var(--faint)" }}>
+            {envOpen ? "收起" : "看详情"}
           </button>
-          <button
-            className="btn ghost sm"
-            style={{ height: 26, fontSize: 11.5 }}
-            onClick={() =>
-              api
-                .runAgentTurn({
-                  prompt: "帮我安装 uv 包管理器（官方安装脚本会被安全审计拦截，请给出手工安装步骤）",
-                  sessionId: `dev-install-uv-${Date.now()}`,
-                  model: "",
-                  history: [],
-                  attachments: [],
-                  skills: ["dev-agent"],
-                  workspaceDir: "",
-                })
-                .then((r) => {
-                  hist.appendTurn({ role: "assistant", content: r.content });
-                  toast("info", "uv 的安全安装步骤已生成在执行结果里");
-                })
-                .catch((e) => toast("error", String(e)))
-            }
-          >
-            一键安装 uv
-          </button>
-          <button className="btn primary sm" style={{ height: 26, fontSize: 11.5 }} onClick={() => setCreating(true)}>
-            <Plus size={12} />
-            新建项目脚手架
-          </button>
-          <span className="badge" style={{ height: 26 }}>
-            受控进程（{running}）
+          <span className="ml-auto" style={{ fontSize: 10.5, color: "var(--faint)" }}>
+            项目与运行在「代码工作台」
           </span>
         </div>
+        {envOpen && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1 pb-2 shrink-0">
+            {(env?.tools ?? []).map((t) => (
+              <span className="env-chip" key={t.name} title={`${t.displayName} ${t.installed ? t.version || t.path : "未安装"}`}>
+                {t.installed ? <CheckCircle2 size={11} className="ok-ic" /> : <XCircle size={11} className="bad-ic" />}
+                {t.displayName}
+              </span>
+            ))}
+            <button className="btn ghost sm" onClick={loadAll} style={{ height: 22, fontSize: 10.5 }}>
+              <RefreshCw size={10} /> 重新检测
+            </button>
+          </div>
+        )}
 
         {turns.length > 0 ? (
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12, marginBottom: 12 }}>
@@ -366,123 +357,6 @@ export default function DevEnv() {
                   {q.label}
                 </span>
               ))}
-            </div>
-          </div>
-        )}
-
-        {/* 项目 + 进程（有内容时显示） */}
-        {(projects.length > 0 || processes.length > 0) && (
-          <div style={{ display: "flex", gap: 14, marginBottom: 12, flexShrink: 0, alignItems: "flex-start" }}>
-            <div className="card" style={{ minHeight: 180, flex: 1, minWidth: 0 }}>
-              <div className="card-title">
-                <FolderGit2 />
-                开发项目（{projects.length}）
-              </div>
-              {projects.length === 0 && <Empty icon={<FolderGit2 />} title="暂无项目" desc="新建一个脚手架项目开始" />}
-              <div className="list">
-                <div style={{
-                  padding: "9px 12px", marginBottom: 8, borderRadius: 8, fontSize: 11, lineHeight: 1.75,
-                  background: "rgba(184,122,46,.07)", border: "1px solid rgba(184,122,46,.22)", color: "var(--text-dim)",
-                }}>
-                  📁 所有项目文件都在本机这个目录里：<b style={{ color: "var(--gold)" }}>~/FengheWorkspace/dev_projects/</b>
-                  <br />
-                  AI 生成的东西如果找不到，点项目上的「打开文件夹」就能看到全部文件。
-                </div>
-                {projects.map((p) => (
-                  <div className="list-row" key={p.name}>
-                    <div className="li-icon">{p.envReady ? <CheckCircle2 size={16} /> : <FolderGit2 size={16} />}</div>
-                    <div className="li-main">
-                      <div className="li-title">
-                        {p.name}
-                        <span className="badge">{p.kind}</span>
-                        {p.envReady && <span className="badge ok">环境就绪</span>}
-                      </div>
-                      <div className="li-sub">{p.path}</div>
-                    </div>
-                    <div className="li-actions">
-                      <button className="btn ghost sm" onClick={() => api.devOpenFolder(p.name).catch((e) => toast("error", String(e)))}>
-                        打开文件夹
-                      </button>
-                      <button className="btn ghost sm" onClick={() => setEditTarget(editTarget?.name === p.name ? null : p)}>
-                        {editTarget?.name === p.name ? "收起代码" : "编辑代码"}
-                      </button>
-                      <button className="btn ghost sm" onClick={() => setupEnv(p)} disabled={busy === p.name}>
-                        {busy === p.name ? <span className="spinner" /> : "装依赖"}
-                      </button>
-                      <button
-                        className="btn ghost sm"
-                        onClick={() => {
-                          setRunTarget(p);
-                          setRunCmd(p.kind === "fastapi" ? "python3 main.py" : p.kind === "node" ? "npm start" : "");
-                          setRunOut("");
-                        }}
-                      >
-                        <Play size={13} />
-                        运行
-                      </button>
-                    </div>
-                    {editTarget?.name === p.name && (
-                      <div style={{ padding: "0 0 10px" }}>
-                        <CodeEditor project={p.name} />
-                        <div style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 6, lineHeight: 1.7 }}>
-                          改完点「保存」立即生效。要跑起来点上面的「运行」，例如：
-                          {p.kind === "fastapi" ? " python3 main.py" : p.kind === "node" ? " npm start" : p.kind === "web" ? " 直接用浏览器打开 index.html" : " cargo run"}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card" style={{
-              minHeight: 180, width: 286, flexShrink: 0,
-              position: "sticky", top: 0, maxHeight: "calc(100vh - 120px)", overflowY: "auto",
-            }}>
-              <div className="card-title">
-                <Terminal />
-                后台进程（{running}）
-              </div>
-              {processes.length === 0 && <div className="card-sub">暂无后台进程</div>}
-              <div className="list">
-                {processes.map((p) => (
-                  <div className="list-row" key={p.pid}>
-                    <div className="li-icon">
-                      <Terminal size={15} />
-                    </div>
-                    <div className="li-main">
-                      <div className="li-title">
-                        {p.projectName || "工作区"}
-                        <span className={`badge ${p.status === "running" ? "ok" : ""}`}>
-                          {p.status === "running" ? "运行中" : "已停止"}
-                        </span>
-                      </div>
-                      <div className="li-sub">
-                        PID {p.pid} · {p.command}
-                      </div>
-                    </div>
-                    <button
-                      className="btn danger sm"
-                      onClick={() => api.killProcess(p.pid).then(loadAll).catch((e) => toast("error", String(e)))}
-                    >
-                      <Square size={12} />
-                      停止
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {log && (
-          <div className="card" style={{ marginBottom: 12, flexShrink: 0 }}>
-            <div className="card-title">
-              <Terminal />
-              环境安装日志
-            </div>
-            <div className="file-preview-body" style={{ maxHeight: 200, border: "1px solid var(--line)", borderRadius: 10 }}>
-              {log}
             </div>
           </div>
         )}
@@ -545,6 +419,21 @@ export default function DevEnv() {
               ))}
             </div>
           )}
+          <div className="flex items-center gap-2 px-1 pb-1.5">
+            <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+              {curProject
+                ? <>正在改：<b style={{ color: "var(--accent)" }}>{curProject}</b></>
+                : "没选项目 —— AI 会把文件放在工作区根目录"}
+            </span>
+            {!curProject && (
+              <button onClick={() => setView("ide")} style={{ fontSize: 10.5, color: "var(--accent)" }}>
+                去选项目
+              </button>
+            )}
+            <span className="ml-auto" style={{ fontSize: 10, color: "var(--faint)" }}>
+              Enter 发送 · Shift+Enter 换行
+            </span>
+          </div>
           <div className="ws-composer-box">
             <textarea
               placeholder="输入开发/排错/脚手架指令（如：用 FastAPI 搭建服务并运行测试…Enter 发送，Shift+Enter 换行）"
@@ -571,13 +460,6 @@ export default function DevEnv() {
         </div>
       </div>
 
-      <WorkspacePanel
-        refreshKey={refreshKey}
-        onAttach={(p) => {
-          setAttach((prev) => (prev.includes(p) ? prev : [...prev, p]));
-          toast("ok", `已附带 ${p.split("/").pop()}`);
-        }}
-      />
       </>
       )}
     </div>

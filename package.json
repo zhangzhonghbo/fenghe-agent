@@ -1,7 +1,7 @@
 {
   "name": "fenghe-agent",
   "private": true,
-  "version": "2.7.2",
+  "version": "2.8.0",
   "description": "风合智能体平台 — 多端个人 AI 提问·办公·开发一体化智能体平台",
   "type": "module",
   "packageManager": "pnpm@11.11.0",
