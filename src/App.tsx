@@ -93,6 +93,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
       { key: "workspace", label: "工作区", icon: <FolderOpen /> },
       { key: "agents", label: "智能体", icon: <Bot /> },
       { key: "warroom", desc: "今天该跟谁、该推谁，一屏看完", label: "作战台", icon: <ClipboardCheck /> },
+      { key: "wxassist", desc: "盯着客户来问，AI 用你的口吻回，顺势约电话", label: "微信私助", icon: <Bot /> },
       { key: "groupops", desc: "群里找机会、朋友圈排期与自动发布", label: "群运营", icon: <Megaphone /> },
       { key: "bizagent", desc: "六个岗位，各管一摊，点进去就是它的作战台", label: "经营智能体", icon: <Target /> },
       { key: "knowledge", desc: "把产品、价格、说话方式喂给 AI，让它像你", label: "数字分身", icon: <BookOpen /> },
