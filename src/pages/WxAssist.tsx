@@ -24,6 +24,11 @@ export default function WxAssist() {
   const [queue, setQueue] = useState<Item[]>([]);
   const [sentToday, setSentToday] = useState(0);
   const [lastScan, setLastScan] = useState("");
+  const [newWhite, setNewWhite] = useState("");
+  const [chatOptions, setChatOptions] = useState<{ name: string; unread?: string }[]>([]);
+  const [showPick, setShowPick] = useState(false);
+  const [whiteQ, setWhiteQ] = useState("");
+  const [allFriends, setAllFriends] = useState<{ name: string; tag: string; stage: string }[]>([]);
   const [busy, setBusy] = useState("");
   const [openChat, setOpenChat] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -66,6 +71,43 @@ export default function WxAssist() {
     setCfg(next);
     try { await api.wxAssistSet(next); toast("ok", "已保存"); }
     catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function addWhite(name: string) {
+    if (!cfg) return;
+    const n = name.trim();
+    if (!n) return;
+    if (cfg.whitelist.includes(n)) { toast("error", "已经在名单里了"); return; }
+    await saveCfg({ whitelist: [...cfg.whitelist, n] });
+    setNewWhite("");
+  }
+
+  async function removeWhite(name: string) {
+    if (!cfg) return;
+    await saveCfg({ whitelist: cfg.whitelist.filter((x) => x !== name) });
+  }
+
+  async function loadFriends() {
+    if (allFriends.length > 0) return;
+    try {
+      const r = await api.friendList();
+      setAllFriends(((r.friends ?? []) as unknown as { name: string; tags?: string[]; stage?: string }[]).map((f) => ({
+        name: f.name,
+        tag: f.tags?.[0] ?? "未分类",
+        stage: f.stage ?? "",
+      })));
+    } catch { /* ignore */ }
+  }
+
+  async function loadChatOptions() {
+    try {
+      const r = await api.wxChats();
+      const list = ((r as unknown as { chats?: { name: string; unread?: string }[] }).chats ?? [])
+        .filter((c) => !c.name.includes("群"))
+        .slice(0, 60);
+      setChatOptions(list);
+      setShowPick(true);
+    } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
   }
 
   async function scan() {
@@ -191,6 +233,92 @@ export default function WxAssist() {
             <input type="number" min={1} max={10} value={cfg.autoBatch} onChange={(e) => saveCfg({ autoBatch: Number(e.target.value) || 3 })}
               style={{ width: 80, padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" }} />
           </label>
+          {/* 手动白名单 */}
+          <div style={{ width: "100%", marginTop: 6, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
+            <div className="flex items-center gap-2 mb-1.5">
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text)" }}>手动白名单</span>
+              <span style={{ fontSize: 10.5, color: "var(--faint)" }}>
+                名单里的人一定会被回复（不受标签限制）
+              </span>
+              <button onClick={loadChatOptions} className="ml-auto" style={{ fontSize: 10.5, color: "var(--accent)" }}>
+                从最近会话里选
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input value={newWhite} onChange={(e) => setNewWhite(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") addWhite(newWhite); }}
+                placeholder="输入微信备注名，回车添加"
+                style={{ flex: 1, maxWidth: 320, padding: "4px 9px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", outline: "none" }} />
+              <button onClick={() => addWhite(newWhite)} disabled={!newWhite.trim()}
+                className="rounded"
+                style={{ padding: "4px 12px", fontSize: 11, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: newWhite.trim() ? 1 : 0.45 }}>
+                添加
+              </button>
+            </div>
+            {cfg.whitelist.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {cfg.whitelist.map((w) => (
+                  <span key={w} className="flex items-center gap-1 rounded-full"
+                    style={{ padding: "1px 9px", fontSize: 10.5, background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--accent-line)" }}>
+                    {w}
+                    <button onClick={() => removeWhite(w)} style={{ color: "var(--danger)" }}>×</button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {cfg.whitelist.length === 0 && (
+              <p style={{ fontSize: 10.5, color: "var(--faint)", marginTop: 4 }}>
+                还没加人。不加也行——标签为客户、或阶段为意向/信任/成交的人会自动进名单。
+              </p>
+            )}
+
+            {showPick && (
+              <div className="mt-2 rounded-lg p-2" style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                <input value={whiteQ} onChange={(e) => { setWhiteQ(e.target.value); loadFriends(); }}
+                  placeholder="搜通讯录（1000+ 人里找）"
+                  style={{ width: "100%", padding: "4px 9px", marginBottom: 6, fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+                {whiteQ.trim() && (
+                  <div className="mb-2 flex flex-col gap-0.5" style={{ maxHeight: 150, overflowY: "auto" }}>
+                    {allFriends
+                      .filter((f) => f.name.includes(whiteQ.trim()) && !cfg.whitelist.includes(f.name))
+                      .slice(0, 20)
+                      .map((f) => (
+                        <button key={f.name} onClick={() => addWhite(f.name)}
+                          className="flex items-center gap-1.5 rounded px-2 py-1 text-left"
+                          style={{ background: "var(--surface-2)", color: "var(--text-dim)" }}>
+                          <span className="truncate" style={{ fontSize: 11, flex: 1 }}>{f.name}</span>
+                          <span style={{ fontSize: 9, color: "var(--faint)" }}>{f.tag}{f.stage ? ` · ${STAGE_CN[f.stage] ?? f.stage}` : ""}</span>
+                          <span style={{ fontSize: 10, color: "var(--accent)" }}>添加</span>
+                        </button>
+                      ))}
+                    {allFriends.filter((f) => f.name.includes(whiteQ.trim())).length === 0 && (
+                      <span style={{ fontSize: 10.5, color: "var(--faint)" }}>没找到（先在通讯录提取）</span>
+                    )}
+                  </div>
+                )}
+                <div style={{ maxHeight: 120, overflowY: "auto" }}>
+                <div className="flex items-center gap-2 mb-1">
+                  <span style={{ fontSize: 10.5, color: "var(--faint)" }}>点一下加进名单</span>
+                  <button onClick={() => setShowPick(false)} className="ml-auto" style={{ fontSize: 10, color: "var(--faint)" }}>关闭</button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {chatOptions
+                    .filter((c) => !cfg.whitelist.includes(c.name))
+                    .map((c) => (
+                      <button key={c.name} onClick={() => addWhite(c.name)}
+                        className="rounded-full"
+                        style={{ padding: "2px 9px", fontSize: 10.5, background: "var(--surface-2)", color: "var(--text-dim)", border: "1px solid var(--line)" }}>
+                        + {c.name}
+                      </button>
+                    ))}
+                  {chatOptions.filter((c) => !cfg.whitelist.includes(c.name)).length === 0 && (
+                    <span style={{ fontSize: 10.5, color: "var(--faint)" }}>最近会话都已经加过了</span>
+                  )}
+                </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
