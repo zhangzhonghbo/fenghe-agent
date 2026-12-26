@@ -283,3 +283,180 @@ return out as text
         Err(AppError::Message("当前系统暂不支持系统文件选择".into()))
     }
 }
+
+/// 字幕渲染辅助脚本（macOS：用系统 python3 + PIL 画透明字幕层）
+const SUBTITLE_PY: &str = r#"
+import sys, json
+from PIL import Image, ImageDraw, ImageFont
+cfg = json.load(open(sys.argv[1]))
+W, H = cfg["w"], cfg["h"]
+lines = cfg["lines"]
+out = cfg["out"]
+font_path = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+fsize = max(18, int(W * 0.042))
+font = ImageFont.truetype(font_path, fsize)
+for i, text in enumerate(lines):
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # 自动换行
+    maxw = int(W * 0.86)
+    rows, cur = [], ""
+    for ch in text:
+        if d.textlength(cur + ch, font=font) > maxw:
+            rows.append(cur); cur = ch
+        else:
+            cur += ch
+    if cur: rows.append(cur)
+    rows = rows[-3:]
+    lh = int(fsize * 1.35)
+    total = len(rows) * lh
+    y0 = H - int(H * 0.085) - total
+    for r, row in enumerate(rows):
+        tw = d.textlength(row, font=font)
+        x = (W - tw) / 2
+        y = y0 + r * lh
+        # 描边
+        for dx in (-2, -1, 0, 1, 2):
+            for dy in (-2, -1, 0, 1, 2):
+                d.text((x + dx, y + dy), row, font=font, fill=(0, 0, 0, 200))
+        d.text((x, y), row, font=font, fill=(255, 255, 255, 255))
+    img.save(f"{out}/sub_{i:03d}.png")
+print(json.dumps({"ok": True, "count": len(lines)}))
+"#;
+
+fn run_py(script: &str, arg: &str) -> AppResult<String> {
+    let dir = crate::paths::app_data_dir();
+    std::fs::create_dir_all(&dir).ok();
+    let sp = dir.join("_subtitle_render.py");
+    std::fs::write(&sp, script).map_err(|e| AppError::Message(format!("写脚本失败: {e}")))?;
+    let out = std::process::Command::new("/opt/homebrew/bin/python3")
+        .arg(&sp).arg(arg)
+        .output()
+        .map_err(|e| AppError::Message(format!("python 调用失败: {e}")))?;
+    if !out.status.success() {
+        return Err(AppError::Message(format!(
+            "字幕生成失败：{}",
+            String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// 给视频烧字幕（自动按句切分、按字数分配时间）
+#[tauri::command]
+pub async fn clip_subtitles(path: String, text: String) -> AppResult<Value> {
+    let src = std::path::PathBuf::from(&path);
+    if !src.exists() {
+        return Err(AppError::Message("视频不存在".into()));
+    }
+    let lines: Vec<String> = text
+        .split(|c| c == '。' || c == '！' || c == '？' || c == '\n' || c == ';' || c == '；')
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.chars().count() >= 2)
+        .collect();
+    if lines.is_empty() {
+        return Err(AppError::Message("没有可用的字幕文字".into()));
+    }
+
+    // 探测时长与尺寸
+    let dur_out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
+        .arg(&path).output().map_err(|e| AppError::Message(format!("{e}")))?;
+    let duration: f64 = String::from_utf8_lossy(&dur_out.stdout).trim().parse().unwrap_or(0.0);
+    let size_out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"])
+        .arg(&path).output().map_err(|e| AppError::Message(format!("{e}")))?;
+    let sz = String::from_utf8_lossy(&size_out.stdout).trim().to_string();
+    let mut it = sz.split(',');
+    let w: u32 = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(1080);
+    let h: u32 = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(1920);
+    if duration <= 0.5 {
+        return Err(AppError::Message("读不到视频时长".into()));
+    }
+
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let outdir = std::path::Path::new(&home).join("FengheWorkspace/outputs/剪辑");
+    std::fs::create_dir_all(&outdir).ok();
+    let stamp = chrono::Local::now().format("%m%d-%H%M%S");
+    let work = outdir.join(format!("subwork_{stamp}"));
+    std::fs::create_dir_all(&work).ok();
+
+    // 按字数分配时间
+    let total_chars: usize = lines.iter().map(|l| l.chars().count()).sum();
+    let mut times: Vec<(f64, f64)> = Vec::new();
+    let mut t0 = 0.0;
+    for l in &lines {
+        let share = l.chars().count() as f64 / total_chars as f64;
+        let d = (duration * share).max(0.8);
+        times.push((t0, (t0 + d).min(duration)));
+        t0 += d;
+    }
+
+    // 生成字幕层 PNG
+    let cfg = serde_json::json!({
+        "w": w, "h": h, "lines": lines, "out": work.to_string_lossy(),
+    });
+    let cfg_path = work.join("cfg.json");
+    std::fs::write(&cfg_path, serde_json::to_string(&cfg)?).ok();
+    run_py(SUBTITLE_PY, &cfg_path.to_string_lossy())?;
+
+    // 同时导出 SRT（用户自己也能用）
+    let srt_path = outdir.join(format!("字幕_{stamp}.srt"));
+    let mut srt = String::new();
+    for (i, (s, e)) in times.iter().enumerate() {
+        let fmt = |t: f64| {
+            let hh = (t / 3600.0) as u32;
+            let mm = ((t % 3600.0) / 60.0) as u32;
+            let ss = (t % 60.0) as u32;
+            let ms = ((t - t.floor()) * 1000.0) as u32;
+            format!("{hh:02}:{mm:02}:{ss:02},{ms:03}")
+        };
+        srt.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, fmt(*s), fmt(*e), lines[i]));
+    }
+    std::fs::write(&srt_path, srt).ok();
+
+    // ffmpeg overlay 烧入
+    let outpath = outdir.join(format!("带字幕_{stamp}.mp4"));
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), path.clone()];
+    for i in 0..lines.len() {
+        args.push("-loop".into()); args.push("1".into());
+        args.push("-i".into());
+        args.push(work.join(format!("sub_{:03}.png", i)).to_string_lossy().to_string());
+    }
+    let mut fc = String::new();
+    let mut prev = "0:v".to_string();
+    for (i, (s, e)) in times.iter().enumerate() {
+        let outl = format!("v{i}");
+        fc.push_str(&format!(
+            "[{prev}][{}:v]overlay=enable='between(t,{:.3},{:.3})'[{}];",
+            i + 1, s, e, outl
+        ));
+        prev = outl;
+    }
+    // 末尾加个空操作，避免末尾分号问题
+    fc.push_str(&format!("[{prev}]null[vout]"));
+    args.extend(["-filter_complex".into(), fc]);
+    args.extend(["-map".into(), "[vout]".into()]);
+    args.extend(["-map".into(), "0:a?".into()]);
+    args.extend(["-c:v".into(), "libx264".into(), "-crf".into(), "20".into(), "-preset".into(), "veryfast".into()]);
+    args.extend(["-c:a".into(), "aac".into(), "-shortest".into()]);
+    args.push(outpath.to_string_lossy().to_string());
+
+    let out = tokio::process::Command::new("ffmpeg").args(&args).output().await
+        .map_err(|e| AppError::Message(format!("ffmpeg 启动失败: {e}")))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::Message(format!(
+            "烧字幕失败：{}",
+            err.chars().rev().take(240).collect::<String>().chars().rev().collect::<String>()
+        )));
+    }
+    let _ = std::fs::remove_dir_all(&work);
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "output": outpath.to_string_lossy(),
+        "srt": srt_path.to_string_lossy(),
+        "lines": lines.len(),
+    }))
+}

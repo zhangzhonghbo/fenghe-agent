@@ -25,6 +25,8 @@ const SCENES: { key: string; icon: string; title: string; sub: string; ops: (d: 
     ops: () => [{ op: "thumbnail", desc: "第 1 秒截图" }] },
   { key: "audio", icon: "🎵", title: "提取音频", sub: "只要声音",
     ops: () => [{ op: "extractAudio", desc: "提取音轨" }] },
+  { key: "subs", icon: "💬", title: "加字幕", sub: "把文字烧进画面",
+    ops: () => [] },
 ];
 
 const QUICK = [
@@ -48,6 +50,8 @@ export default function Clip() {
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState("");
   const [mode, setMode] = useState<"scene" | "talk">("scene");
+  const [subsOpen, setSubsOpen] = useState(false);
+  const [subsText, setSubsText] = useState("");
   const [running, setRunning] = useState("");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showAllVideos, setShowAllVideos] = useState(false);
@@ -119,12 +123,30 @@ export default function Clip() {
 
   async function runScene(sc: typeof SCENES[number]) {
     if (!cur) return;
+    if (sc.key === "subs") { setSubsOpen(true); return; }
     setRunning(sc.key);
     setResult("");
     try {
       const r = await api.clipRun(cur.path, sc.ops(duration || 60));
       setResult(r.output);
       toast("ok", `${sc.title} 完成`);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setRunning(""); }
+  }
+
+  async function burnSubs() {
+    if (!cur || subsText.trim().length < 4) {
+      toast("error", "先写点字幕文字（用句号断句）");
+      return;
+    }
+    setRunning("subs");
+    setResult("");
+    try {
+      const r = await api.clipSubtitles(cur.path, subsText);
+      setResult(r.output);
+      toast("ok", `字幕烧好了（${r.lines} 句），SRT 也存了一份`);
+      setSubsOpen(false);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally { setRunning(""); }
@@ -222,6 +244,30 @@ export default function Clip() {
                   style={{ padding: "3px 11px", fontSize: 11, background: mode === "scene" ? "var(--surface)" : "transparent", color: mode === "scene" ? "var(--violet)" : "var(--muted)", fontWeight: mode === "scene" ? 700 : 500 }}>常用场景</button>
                 <button onClick={() => setMode("talk")} className="rounded-md"
                   style={{ padding: "3px 11px", fontSize: 11, background: mode === "talk" ? "var(--surface)" : "transparent", color: mode === "talk" ? "var(--violet)" : "var(--muted)", fontWeight: mode === "talk" ? 700 : 500 }}>我自己说</button>
+              </div>
+            </div>
+          )}
+
+          {cur && subsOpen && (
+            <div className="mt-2 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--violet)44" }}>
+              <div className="flex items-center gap-2 mb-1.5">
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>💬 字幕文字</span>
+                <span style={{ fontSize: 10.5, color: "var(--faint)" }}>用句号断句，会自动按字数分配时间</span>
+                <button onClick={() => setSubsOpen(false)} className="ml-auto" style={{ fontSize: 10.5, color: "var(--faint)" }}>关闭</button>
+              </div>
+              <textarea value={subsText} onChange={(e) => setSubsText(e.target.value)}
+                rows={5}
+                placeholder={"把要说的话写在这里，一句一行或用句号断开。\n比如：咨询量翻倍，为什么不赚钱。因为来的都是只问不买的客户。"}
+                style={{ width: "100%", padding: "8px 10px", fontSize: 12, lineHeight: 1.8, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none", resize: "vertical", fontFamily: "inherit" }} />
+              <div className="mt-1.5 flex items-center gap-2">
+                <span style={{ fontSize: 10, color: "var(--faint)" }}>
+                  {subsText.split(/[。！？\n]/).filter((x) => x.trim().length >= 2).length} 句
+                </span>
+                <button onClick={burnSubs} disabled={running === "subs"}
+                  className="ml-auto rounded-lg"
+                  style={{ padding: "6px 18px", fontSize: 12, fontWeight: 700, background: "var(--violet)", color: "#fff", opacity: running === "subs" ? 0.6 : 1 }}>
+                  {running === "subs" ? "烧字幕中…" : "开始烧字幕"}
+                </button>
               </div>
             </div>
           )}

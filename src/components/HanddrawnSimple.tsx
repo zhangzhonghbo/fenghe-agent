@@ -46,6 +46,7 @@ export default function HanddrawnSimple({ onPro, onPickExisting }: {
   const [groups, setGroups] = useState<string[]>([]);
   const [group, setGroup] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [withBgm, setWithBgm] = useState(true);
   const unlisten = useRef<null | (() => void)>(null);
 
   useEffect(() => {
@@ -139,13 +140,15 @@ export default function HanddrawnSimple({ onPro, onPickExisting }: {
       setSteps((s) => s.map((x) => x.key === "paint" ? { ...x, state: "done" } : x.key === "voice" ? { ...x, state: "run" } : x));
       setPercent(68);
 
-      // ④ 配音
-      await api.hdGenerateVoice(created.id).catch(() => {});
+      // ④ 配音（失败不阻断，但要告诉用户）
+      let voiceOk = true;
+      try { await api.hdGenerateVoice(created.id); }
+      catch (e) { voiceOk = false; toast("error", `配音没生成：${e instanceof Error ? e.message : e}`); }
       setSteps((s) => s.map((x) => x.key === "voice" ? { ...x, state: "done" } : x.key === "render" ? { ...x, state: "run" } : x));
       setPercent(78);
 
       // ⑤ 渲染
-      await api.hdRender(created.id, { ratio: "3:4", transition: "cut" });
+      await api.hdRender(created.id, { ratio: "3:4", transition: "cut", withBgm: withBgm });
       setSteps((s) => s.map((x) => ({ ...x, state: "done" })));
       setPercent(100);
 
@@ -338,6 +341,11 @@ export default function HanddrawnSimple({ onPro, onPickExisting }: {
           }}>
           <Sparkles size={14} /> 生成视频
         </button>
+        <label className="flex items-center gap-1" style={{ fontSize: 11, color: "var(--text-dim)", cursor: "pointer" }}>
+          <input type="checkbox" checked={withBgm} onChange={(e) => setWithBgm(e.target.checked)}
+            style={{ accentColor: "var(--violet)", width: 13, height: 13 }} />
+          加背景音乐
+        </label>
         <span style={{ fontSize: 11, color: "var(--faint)" }}>约 3-6 分钟，全在本机跑</span>
       </div>
 
