@@ -3,6 +3,7 @@ import { ChevronRight, Film, PenTool, RefreshCw, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../components/UI";
 import HanddrawnFlow, { type HdProject } from "../components/HanddrawnFlow";
+import HanddrawnSimple from "../components/HanddrawnSimple";
 
 type Project = {
   id: string; topicId: string; slug: string; title: string; lines: string[];
@@ -17,6 +18,7 @@ export default function Handdrawn() {
   const [list, setList] = useState<Project[]>([]);
   const [cur, setCur] = useState<HdProject | null>(null);
   const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<"simple" | "pro" | "pick">("simple");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,13 +67,41 @@ export default function Handdrawn() {
         <span style={{ fontSize: 11, color: "var(--faint)" }}>
           把口播稿变成手绘动画故事片 · 297 种画风 · 30 套配色
         </span>
-        <button onClick={load} className="ml-auto flex items-center gap-1 rounded-lg"
+        <div className="ml-auto flex items-center gap-1 rounded-lg p-0.5"
+          style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+          <button onClick={() => setMode("simple")}
+            className="rounded-md"
+            style={{
+              padding: "4px 12px", fontSize: 11.5,
+              background: mode === "simple" ? "var(--surface)" : "transparent",
+              color: mode === "simple" ? "var(--violet)" : "var(--muted)",
+              fontWeight: mode === "simple" ? 700 : 500,
+            }}>简单版</button>
+          <button onClick={() => setMode("pick")}
+            className="rounded-md"
+            style={{
+              padding: "4px 12px", fontSize: 11.5,
+              background: mode === "pick" ? "var(--surface)" : "transparent",
+              color: mode === "pick" ? "var(--violet)" : "var(--muted)",
+              fontWeight: mode === "pick" ? 700 : 500,
+            }}>专业版</button>
+        </div>
+        <button onClick={load} className="flex items-center gap-1 rounded-lg"
           style={{ padding: "4px 10px", fontSize: 11.5, border: "1px solid var(--line)", color: "var(--muted)" }}>
           <RefreshCw size={11} /> 刷新
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
+        {mode === "simple" ? (
+          <HanddrawnSimple
+            onPro={(pid) => {
+              const p = list.find((x) => x.id === pid);
+              if (p) setCur(p as unknown as HdProject);
+            }}
+            onPickExisting={() => setMode("pick")}
+          />
+        ) : (
         <div className="mx-auto" style={{ maxWidth: 820 }}>
           {loading && (
             <p style={{ fontSize: 12.5, color: "var(--faint)", textAlign: "center", padding: "40px 0" }}>读取中…</p>
@@ -131,6 +161,7 @@ export default function Handdrawn() {
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,22 @@ const OP_LABEL: Record<string, string> = {
   extractAudio: "提取音频", compress: "压缩", thumbnail: "导出封面", fade: "淡入淡出",
 };
 
+/** 六个常用场景：点一下就出结果，不用说话 */
+const SCENES: { key: string; icon: string; title: string; sub: string; ops: (d: number) => Op[] }[] = [
+  { key: "vertical", icon: "📱", title: "转成竖版", sub: "发抖音、视频号",
+    ops: () => [{ op: "scale", aspect: "9:16", desc: "转竖版 9:16" }] },
+  { key: "trimhead", icon: "✂", title: "剪掉开头", sub: "去掉废话和铺垫",
+    ops: (d) => [{ op: "trim", start: Math.min(10, d * 0.15), end: 0, desc: "剪掉开头" }] },
+  { key: "compress", icon: "🗜", title: "压缩变小", sub: "发微信不卡",
+    ops: () => [{ op: "compress", desc: "压缩体积" }] },
+  { key: "mute", icon: "🔇", title: "去掉声音", sub: "配自己的音乐",
+    ops: () => [{ op: "mute", desc: "静音" }] },
+  { key: "cover", icon: "🖼", title: "导出封面", sub: "做封面图",
+    ops: () => [{ op: "thumbnail", desc: "第 1 秒截图" }] },
+  { key: "audio", icon: "🎵", title: "提取音频", sub: "只要声音",
+    ops: () => [{ op: "extractAudio", desc: "提取音轨" }] },
+];
+
 const QUICK = [
   "去掉前 10 秒",
   "改成竖版（9:16）",
@@ -31,6 +47,8 @@ export default function Clip() {
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState("");
+  const [mode, setMode] = useState<"scene" | "talk">("scene");
+  const [running, setRunning] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -63,6 +81,19 @@ export default function Clip() {
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally { setBusy(""); }
+  }
+
+  async function runScene(sc: typeof SCENES[number]) {
+    if (!cur) return;
+    setRunning(sc.key);
+    setResult("");
+    try {
+      const r = await api.clipRun(cur.path, sc.ops(duration || 60));
+      setResult(r.output);
+      toast("ok", `${sc.title} 完成`);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setRunning(""); }
   }
 
   async function run() {
@@ -121,11 +152,41 @@ export default function Clip() {
             </div>
           )}
 
-          {/* 一句话指令 */}
+          {/* 场景卡 / 对话 切换 */}
           {cur && (
+            <div className="mt-4 mb-2 flex items-center gap-2">
+              <span style={{ width: 3, height: 13, background: "var(--violet)", borderRadius: 2 }} />
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>你想做什么</span>
+              <div className="ml-auto flex items-center gap-1 rounded-lg p-0.5"
+                style={{ background: "var(--surface-2)", border: "1px solid var(--line)" }}>
+                <button onClick={() => setMode("scene")} className="rounded-md"
+                  style={{ padding: "3px 11px", fontSize: 11, background: mode === "scene" ? "var(--surface)" : "transparent", color: mode === "scene" ? "var(--violet)" : "var(--muted)", fontWeight: mode === "scene" ? 700 : 500 }}>常用场景</button>
+                <button onClick={() => setMode("talk")} className="rounded-md"
+                  style={{ padding: "3px 11px", fontSize: 11, background: mode === "talk" ? "var(--surface)" : "transparent", color: mode === "talk" ? "var(--violet)" : "var(--muted)", fontWeight: mode === "talk" ? 700 : 500 }}>我自己说</button>
+              </div>
+            </div>
+          )}
+
+          {cur && mode === "scene" && (
+            <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))" }}>
+              {SCENES.map((sc) => (
+                <button key={sc.key} onClick={() => runScene(sc)} disabled={!!running}
+                  className="rounded-xl px-3.5 py-3 text-left"
+                  style={{ background: "var(--surface)", border: "1px solid var(--line)", opacity: running && running !== sc.key ? 0.5 : 1 }}>
+                  <div style={{ fontSize: 19 }}>{sc.icon}</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)", marginTop: 4 }}>{sc.title}</div>
+                  <div style={{ fontSize: 10, color: "var(--faint)", marginTop: 1 }}>
+                    {running === sc.key ? "处理中…" : sc.sub}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 一句话指令 */}
+          {cur && mode === "talk" && (
             <>
-              <div className="mt-4 mb-2 flex items-center gap-2">
-                <span style={{ width: 3, height: 13, background: "var(--violet)", borderRadius: 2 }} />
+              <div className="mt-1 mb-2 flex items-center gap-2">
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>说一句要剪什么</span>
                 {duration > 0 && <span style={{ fontSize: 11, color: "var(--faint)" }}>时长 {duration.toFixed(0)} 秒</span>}
               </div>

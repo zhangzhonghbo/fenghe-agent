@@ -24,6 +24,7 @@ export default function WorkspacePage() {
   const [content, setContent] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ov, setOv] = useState<{ projects: { name: string; path: string; files: number; kind: string }[]; generated: { path: string; name: string; kind: string; sizeMb: number; rel: string }[] } | null>(null);
 
   const currentPath = crumbs[crumbs.length - 1]?.path ?? "";
 
@@ -105,6 +106,10 @@ export default function WorkspacePage() {
     return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
   }
 
+  useEffect(() => {
+    api.workspaceOverview().then((r) => setOv({ projects: r.projects ?? [], generated: r.generated ?? [] })).catch(() => {});
+  }, []);
+
   return (
     <div className="page" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
       <div className="page-head" style={{ flexShrink: 0 }}>
@@ -122,6 +127,64 @@ export default function WorkspacePage() {
           刷新
         </button>
       </div>
+
+      {/* 概览卡片区 */}
+      {ov && (currentPath === "" || currentPath === undefined) && (
+        <div style={{ flexShrink: 0, marginBottom: 12 }}>
+          {ov.projects.length > 0 && (
+            <>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-dim)", marginBottom: 6 }}>
+                开发项目（{ov.projects.length}）
+              </div>
+              <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(190px,1fr))", gap: 8, marginBottom: 12 }}>
+                {ov.projects.map((p) => (
+                  <div key={p.name} className="rounded-lg px-3 py-2.5"
+                    style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>{p.name}</div>
+                    <div style={{ fontSize: 10, color: "var(--faint)", marginTop: 2 }}>
+                      {p.kind} · {p.files} 个文件
+                    </div>
+                    <div className="mt-1.5 flex gap-1">
+                      <button onClick={() => load(p.path)}
+                        className="rounded"
+                        style={{ padding: "1px 8px", fontSize: 10, background: "var(--surface-2)", color: "var(--text-dim)", border: "1px solid var(--line)" }}>
+                        打开
+                      </button>
+                      <button onClick={() => api.openWorkspacePath(p.path).catch(() => {})}
+                        className="rounded"
+                        style={{ padding: "1px 8px", fontSize: 10, color: "var(--muted)", border: "1px solid var(--line)" }}>
+                        访达
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {ov.generated.length > 0 && (
+            <>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-dim)", marginBottom: 6 }}>
+                最近生成的东西（{ov.generated.length}）
+              </div>
+              <div className="flex flex-col gap-1" style={{ maxHeight: 168, overflowY: "auto" }}>
+                {ov.generated.map((g) => (
+                  <div key={g.path} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5"
+                    style={{ background: "var(--surface)", border: "1px solid var(--line)" }}>
+                    <span style={{ fontSize: 12 }}>
+                      {g.kind === "视频" ? "🎬" : g.kind === "网页" ? "🌐" : g.kind === "图片" ? "🖼" : g.kind === "PPT" ? "📊" : "📄"}
+                    </span>
+                    <span className="truncate" style={{ fontSize: 11.5, color: "var(--text)", flex: 1 }}>{g.name}</span>
+                    <span style={{ fontSize: 9.5, color: "var(--faint)" }}>{g.kind} · {g.sizeMb}MB</span>
+                    <button onClick={() => api.revealFile(g.path).catch(() => {})}
+                      style={{ fontSize: 10, color: "var(--accent)" }}>定位</button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="row" style={{ marginBottom: 12, flexShrink: 0 }}>
         <div className="crumb">

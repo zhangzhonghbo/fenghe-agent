@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::path::Path;
 
 use tauri::{AppHandle, State};
@@ -256,4 +257,93 @@ mod tests {
         assert!(human_size(2048).starts_with("2.0 KB"));
         assert!(human_size(5 * 1024 * 1024).starts_with("5.0 MB"));
     }
+}
+
+/// 工作区概览：开发项目 + 最近的 AI 生成物（供工作区页顶部卡片区用）
+#[tauri::command]
+pub fn workspace_overview(app: AppHandle) -> AppResult<Value> {
+    use serde_json::json;
+    let root = store::workspace_root_from(&app);
+    let mut projects: Vec<Value> = Vec::new();
+    let mut generated: Vec<Value> = Vec::new();
+
+    // 开发项目
+    let dp = root.join("dev_projects");
+    if dp.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&dp) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() { continue; }
+                let name = e.file_name().to_string_lossy().to_string();
+                let mut files = 0;
+                let mut kind = "其他";
+                if let Ok(inner) = std::fs::read_dir(&p) {
+                    for f in inner.flatten() {
+                        let fp = f.path();
+                        if fp.is_file() { files += 1; }
+                        match fp.extension().and_then(|x| x.to_str()).unwrap_or("") {
+                            "html" => kind = "网页",
+                            "py" => kind = "Python",
+                            "js" | "ts" | "tsx" => kind = "前端",
+                            "rs" => kind = "Rust",
+                            _ => {}
+                        }
+                    }
+                }
+                projects.push(json!({ "name": name, "path": p.to_string_lossy(), "files": files, "kind": kind }));
+            }
+        }
+        projects.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    }
+
+    // AI 生成物：扫描 outputs / generated / 根目录，取最近 20 个媒体/网页文件
+    fn scan(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(u64, Value)>, depth: usize) {
+        if depth > 3 || out.len() >= 200 { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let n = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                if n == "node_modules" || n == ".git" { continue; }
+                scan(&p, root, out, depth + 1);
+                continue;
+            }
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+            let kind = match ext.as_str() {
+                "mp4" | "mov" | "m4v" | "webm" => "视频",
+                "html" => "网页",
+                "png" | "jpg" | "jpeg" | "webp" => "图片",
+                "pdf" => "PDF",
+                "pptx" => "PPT",
+                "csv" => "表格",
+                "md" => "文档",
+                _ => continue,
+            };
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.len() > 200 * 1024 * 1024 { continue; }
+            let mtime = meta.modified().ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()).unwrap_or(0);
+            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().to_string();
+            out.push((mtime, json!({
+                "path": p.to_string_lossy(),
+                "rel": rel,
+                "name": p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+                "kind": kind,
+                "sizeMb": (meta.len() as f64 / 1024.0 / 1024.0 * 10.0).round() / 10.0,
+                "mtime": mtime,
+            })));
+        }
+    }
+    let mut acc: Vec<(u64, Value)> = Vec::new();
+    for sub in ["generated", "outputs"] {
+        let d = root.join(sub);
+        if d.is_dir() { scan(&d, &root, &mut acc, 0); }
+    }
+    scan(&root, &root, &mut acc, 0);
+    acc.sort_by(|a, b| b.0.cmp(&a.0));
+    acc.truncate(20);
+    for (_, v) in acc { generated.push(v); }
+
+    Ok(json!({ "ok": true, "projects": projects, "generated": generated, "root": root.to_string_lossy() }))
 }

@@ -128,6 +128,12 @@ export const api = {
   clearSession: () => call<void>("clear_session"),
 
   // 工作区
+  workspaceOverview: () =>
+    call<{
+      ok: boolean; root: string;
+      projects: { name: string; path: string; files: number; kind: string }[];
+      generated: { path: string; rel: string; name: string; kind: string; sizeMb: number; mtime: number }[];
+    }>("workspace_overview"),
   workspaceInfo: () => call<import("./types").AgentWorkspaceInfo>("get_agent_workspace_info"),
   listWorkspace: (subpath?: string) => call<import("./types").WorkspaceEntry[]>("list_workspace_files", { subpath: subpath ?? null }),
   readWorkspaceFile: (path: string) => call<string>("read_workspace_file", { path }),

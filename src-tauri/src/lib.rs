@@ -484,6 +484,7 @@ pub fn run() {
             store::clear_session,
             // 工作区
             workspace::get_agent_workspace_info,
+            workspace::workspace_overview,
             workspace::list_workspace_files,
             workspace::read_workspace_file,
             workspace::save_workspace_file,
