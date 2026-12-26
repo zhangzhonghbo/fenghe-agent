@@ -482,3 +482,186 @@ pub async fn clip_subtitles(path: String, text: String, style: Option<String>) -
         "lines": lines.len(),
     }))
 }
+
+fn probe_wh(path: &str) -> (u32, u32) {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"])
+        .arg(path).output().ok();
+    if let Some(o) = out {
+        let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let mut it = t.split(',');
+        let w = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(1080);
+        let h = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(1920);
+        return (w, h);
+    }
+    (1080, 1920)
+}
+
+fn probe_dur(path: &str) -> f64 {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
+        .arg(path).output().ok();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(5.0)).unwrap_or(5.0)
+}
+
+fn has_audio(path: &str) -> bool {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+        .arg(path).output().ok();
+    out.map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty()).unwrap_or(false)
+}
+
+const CARD_PY: &str = r#"
+import sys, json
+from PIL import Image, ImageDraw, ImageFont
+cfg = json.load(open(sys.argv[1]))
+W, H = cfg["w"], cfg["h"]
+text = cfg["text"]
+out = cfg["out"]
+bg = tuple(cfg.get("bg", [42, 33, 24]))
+fg = tuple(cfg.get("fg", [251, 247, 240]))
+accent = tuple(cfg.get("accent", [184, 122, 46]))
+img = Image.new("RGB", (W, H), bg)
+d = ImageDraw.Draw(img)
+# 装饰线
+d.rectangle([int(W*0.36), int(H*0.40), int(W*0.64), int(H*0.40)+max(2,int(H*0.003))], fill=accent)
+size = max(24, int(W * 0.075))
+font = ImageFont.truetype("/System/Library/Fonts/Hiragino Sans GB.ttc", size)
+maxw = int(W * 0.84)
+rows, cur = [], ""
+for ch in text:
+    if d.textlength(cur + ch, font=font) > maxw:
+        rows.append(cur); cur = ch
+    else:
+        cur += ch
+if cur: rows.append(cur)
+lh = int(size * 1.45)
+total = len(rows) * lh
+y0 = int(H*0.45)
+for r, row in enumerate(rows):
+    tw = d.textlength(row, font=font)
+    d.text(((W - tw) / 2, y0 + r * lh), row, font=font, fill=fg)
+img.save(out)
+print(json.dumps({"ok": True}))
+"#;
+
+/// 多段拼接 + 片头片尾（一次做完）
+#[tauri::command]
+pub async fn clip_compose(
+    paths: Vec<String>,
+    intro: Option<String>,
+    outro: Option<String>,
+    card_secs: Option<f64>,
+) -> AppResult<Value> {
+    if paths.is_empty() {
+        return Err(AppError::Message("没有要拼接的视频".into()));
+    }
+    for p in &paths {
+        if !std::path::Path::new(p).exists() {
+            return Err(AppError::Message(format!("文件不存在：{p}")));
+        }
+    }
+    let (w, h) = probe_wh(&paths[0]);
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let outdir = std::path::Path::new(&home).join("FengheWorkspace/outputs/剪辑");
+    std::fs::create_dir_all(&outdir).ok();
+    let stamp = chrono::Local::now().format("%m%d-%H%M%S");
+    let work = outdir.join(format!("compose_{stamp}"));
+    std::fs::create_dir_all(&work).ok();
+    let secs = card_secs.unwrap_or(2.5).clamp(0.8, 10.0);
+
+    // 生成片头/片尾卡片
+    let mut cards: Vec<std::path::PathBuf> = Vec::new();
+    for (i, t) in [intro.as_ref(), outro.as_ref()].iter().enumerate() {
+        if let Some(txt) = t {
+            if txt.trim().is_empty() { continue; }
+            let cfg = serde_json::json!({ "w": w, "h": h, "text": txt, "out": work.join(format!("card_{i}.png")).to_string_lossy() });
+            let cp = work.join(format!("cardcfg_{i}.json"));
+            std::fs::write(&cp, serde_json::to_string(&cfg)?).ok();
+            crate::clip::run_py_pub(CARD_PY, &cp.to_string_lossy())?;
+            cards.push(work.join(format!("card_{i}.png")));
+        }
+    }
+
+    // 组装 ffmpeg
+    let mut args: Vec<String> = vec!["-y".into()];
+    let mut idx = 0usize;
+    let mut segs: Vec<String> = Vec::new();   // 每个片段的 [v][a] 标签
+    let mut fc: Vec<String> = Vec::new();
+    let mut n_in = 0usize;
+
+    // 片头
+    if intro.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        if let Some(c) = cards.first() {
+            args.extend(["-loop".into(), "1".into(), "-t".into(), format!("{secs}"), "-i".into(), c.to_string_lossy().to_string()]);
+            args.extend(["-f".into(), "lavfi".into(), "-t".into(), format!("{secs}"), "-i".into(), "anullsrc=r=44100:cl=stereo".into()]);
+            let vi = n_in; let ai = n_in + 1; n_in += 2;
+            fc.push(format!("[{vi}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"));
+            fc.push(format!("[{ai}:a]aresample=44100,aformat=channel_layouts=stereo[a{idx}]"));
+            segs.push(format!("[v{idx}][a{idx}]"));
+            idx += 1;
+        }
+    }
+
+    // 正片
+    for p in &paths {
+        args.extend(["-i".into(), p.clone()]);
+        let vi = n_in; n_in += 1;
+        fc.push(format!("[{vi}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"));
+        if has_audio(p) {
+            fc.push(format!("[{vi}:a]aresample=44100,aformat=channel_layouts=stereo[a{idx}]"));
+        } else {
+            let d = probe_dur(p).max(0.5) + 0.2;
+            args.extend(["-f".into(), "lavfi".into(), "-t".into(), format!("{d:.3}"), "-i".into(), "anullsrc=r=44100:cl=stereo".into()]);
+            let ai = n_in; n_in += 1;
+            fc.push(format!("[{ai}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{d:.3}[a{idx}]"));
+        }
+        segs.push(format!("[v{idx}][a{idx}]"));
+        idx += 1;
+    }
+
+    // 片尾
+    if outro.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        if let Some(c) = cards.last() {
+            args.extend(["-loop".into(), "1".into(), "-t".into(), format!("{secs}"), "-i".into(), c.to_string_lossy().to_string()]);
+            args.extend(["-f".into(), "lavfi".into(), "-t".into(), format!("{secs}"), "-i".into(), "anullsrc=r=44100:cl=stereo".into()]);
+            let vi = n_in; let ai = n_in + 1; n_in += 2;
+            fc.push(format!("[{vi}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"));
+            fc.push(format!("[{ai}:a]aresample=44100,aformat=channel_layouts=stereo[a{idx}]"));
+            segs.push(format!("[v{idx}][a{idx}]"));
+            idx += 1;
+        }
+    }
+
+    if segs.len() == 1 {
+        // 只有一段 -> 直接转码它本身（加片头/尾的话会有多段）
+    }
+    fc.push(format!("{}concat=n={}:v=1:a=1[vout][aout]", segs.join(""), segs.len()));
+    args.extend(["-filter_complex".into(), fc.join(";")]);
+    args.extend(["-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
+    args.extend(["-c:v".into(), "libx264".into(), "-crf".into(), "20".into(), "-preset".into(), "veryfast".into()]);
+    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "160k".into()]);
+    let outpath = outdir.join(format!("拼接_{stamp}.mp4"));
+    args.push(outpath.to_string_lossy().to_string());
+
+    let out = tokio::process::Command::new("ffmpeg").args(&args).output().await
+        .map_err(|e| AppError::Message(format!("ffmpeg 启动失败: {e}")))?;
+    let _ = std::fs::remove_dir_all(&work);
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::Message(format!(
+            "拼接失败：{}",
+            err.chars().rev().take(300).collect::<String>().chars().rev().collect::<String>()
+        )));
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "output": outpath.to_string_lossy(),
+        "segments": segs.len(),
+        "size": [w, h],
+    }))
+}
+
+pub fn run_py_pub(script: &str, arg: &str) -> AppResult<String> {
+    run_py(script, arg)
+}

@@ -53,6 +53,10 @@ export default function Clip() {
   const [subsOpen, setSubsOpen] = useState(false);
   const [subsText, setSubsText] = useState("");
   const [subsStyle, setSubsStyle] = useState("normal");
+  const [composeMode, setComposeMode] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [introText, setIntroText] = useState("");
+  const [outroText, setOutroText] = useState("");
   const [running, setRunning] = useState("");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showAllVideos, setShowAllVideos] = useState(false);
@@ -136,6 +140,23 @@ export default function Clip() {
     } finally { setRunning(""); }
   }
 
+  async function doCompose() {
+    if (picked.length === 0) { toast("error", "先勾选要拼接的视频（至少 1 个）"); return; }
+    setBusy("compose");
+    try {
+      const r = await api.clipCompose(picked, introText || undefined, outroText || undefined, 2.5);
+      setResult(r.output);
+      toast("ok", `拼好了：${r.segments} 段`);
+      setComposeMode(false);
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : String(e));
+    } finally { setBusy(""); }
+  }
+
+  function togglePick(p: string) {
+    setPicked((v) => v.includes(p) ? v.filter((x) => x !== p) : [...v, p]);
+  }
+
   async function burnSubs() {
     if (!cur || subsText.trim().length < 4) {
       toast("error", "先写点字幕文字（用句号断句）");
@@ -185,9 +206,19 @@ export default function Clip() {
             <span style={{ width: 3, height: 13, background: "var(--accent)", borderRadius: 2 }} />
             <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>选一个视频</span>
             <span style={{ fontSize: 11, color: "var(--faint)" }}>共 {videos.length} 个</span>
-            <button onClick={addOwn} className="ml-auto flex items-center gap-1 rounded-lg"
+            <button onClick={() => { setComposeMode((v) => !v); setResult(""); }}
+              className="ml-auto flex items-center gap-1 rounded-lg"
+              style={{
+                padding: "4px 12px", fontSize: 11.5, fontWeight: 600,
+                background: composeMode ? "var(--violet)" : "var(--surface-2)",
+                color: composeMode ? "#fff" : "var(--text-dim)",
+                border: "1px solid var(--line)",
+              }}>
+              🧩 拼接 / 片头片尾
+            </button>
+            <button onClick={addOwn} className="flex items-center gap-1 rounded-lg"
               style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
-              + 添加我的素材
+              + 添加素材
             </button>
           </div>
           {videos.length === 0 ? (
@@ -204,19 +235,26 @@ export default function Clip() {
             <>
               <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))" }}>
                 {(showAllVideos ? videos : videos.slice(0, 8)).map((v) => (
-                  <button key={v.path} onClick={() => pick(v)}
+                  <button key={v.path} onClick={() => composeMode ? togglePick(v.path) : pick(v)}
                     className="rounded-xl overflow-hidden text-left"
                     style={{
                       border: `2px solid ${cur?.path === v.path ? "var(--accent)" : "var(--line)"}`,
                       background: "var(--surface)",
                     }}>
-                    <div style={{ height: 84, background: "#1a1a1a", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", position: "relative" }}>
+                    <div style={{ height: 84, background: "#1a1a1a", position: "relative", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
                       {thumbs[v.path]
                         ? <img src={thumbs[v.path]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         : <Film size={18} style={{ color: "#555" }} />}
                       <span style={{ position: "absolute", right: 4, bottom: 4, fontSize: 9, background: "rgba(0,0,0,.6)", color: "#fff", padding: "0 4px", borderRadius: 3 }}>
                         {v.sizeMb}MB
                       </span>
+                      {composeMode && (
+                        <span style={{
+                          position: "absolute", left: 4, top: 4, width: 16, height: 16, borderRadius: 8,
+                          background: picked.includes(v.path) ? "var(--violet)" : "rgba(0,0,0,.5)",
+                          color: "#fff", fontSize: 10, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>{picked.includes(v.path) ? picked.indexOf(v.path) + 1 : ""}</span>
+                      )}
                     </div>
                     <div style={{ padding: "6px 8px" }}>
                       <div className="truncate" style={{ fontSize: 11, fontWeight: 600, color: "var(--text)" }}>{v.name}</div>
@@ -232,6 +270,52 @@ export default function Clip() {
                 </button>
               )}
             </>
+          )}
+
+          {composeMode && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--violet)44" }}>
+              <div className="flex items-center gap-2 mb-2">
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>🧩 拼接顺序</span>
+                <span style={{ fontSize: 10.5, color: "var(--faint)" }}>点上面的视频按顺序勾选，数字就是播放顺序</span>
+                {picked.length > 0 && (
+                  <button onClick={() => setPicked([])} className="ml-auto" style={{ fontSize: 10.5, color: "var(--faint)" }}>清空</button>
+                )}
+              </div>
+              {picked.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1">
+                  {picked.map((p, i) => (
+                    <span key={p} className="flex items-center gap-1 rounded-full"
+                      style={{ padding: "1px 8px", fontSize: 10, background: "var(--surface-2)", color: "var(--text-dim)", border: "1px solid var(--line)" }}>
+                      {i + 1}. {p.split("/").pop()?.slice(0, 12)}
+                      <button onClick={() => togglePick(p)} style={{ color: "var(--danger)" }}>×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="grid gap-2 mb-2" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                <div>
+                  <label style={{ fontSize: 10.5, color: "var(--muted)", display: "block", marginBottom: 3 }}>片头文字（留空不加）</label>
+                  <input value={introText} onChange={(e) => setIntroText(e.target.value)}
+                    placeholder="例如：风合 · 老板夜读"
+                    style={{ width: "100%", padding: "4px 9px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 10.5, color: "var(--muted)", display: "block", marginBottom: 3 }}>片尾文字</label>
+                  <input value={outroText} onChange={(e) => setOutroText(e.target.value)}
+                    placeholder="例如：关注我 少踩坑"
+                    style={{ width: "100%", padding: "4px 9px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", outline: "none" }} />
+                </div>
+              </div>
+              <button onClick={doCompose} disabled={busy === "compose" || picked.length === 0}
+                className="rounded-lg"
+                style={{
+                  padding: "7px 20px", fontSize: 12.5, fontWeight: 700,
+                  background: "var(--violet)", color: "#fff",
+                  opacity: busy === "compose" || picked.length === 0 ? 0.5 : 1,
+                }}>
+                {busy === "compose" ? "拼接中…" : `开始拼接（${picked.length} 段${introText ? " + 片头" : ""}${outroText ? " + 片尾" : ""}）`}
+              </button>
+            </div>
           )}
 
           {/* 场景卡 / 对话 切换 */}

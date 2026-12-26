@@ -507,6 +507,7 @@ pub fn run() {
             clip::clip_thumb,
             clip::clip_videos,
             clip::clip_probe,
+            clip::clip_compose,
             clip::clip_subtitles,
             clip::clip_plan,
             clip::clip_run,
