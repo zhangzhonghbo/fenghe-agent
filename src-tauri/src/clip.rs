@@ -208,3 +208,36 @@ pub async fn clip_run(
 
     Ok(serde_json::json!({ "ok": true, "output": last_out, "steps": ops.len() }))
 }
+
+/// 抽一帧做缩略图，返回 data URL（前端直接显示）
+#[tauri::command]
+pub async fn clip_thumb(path: String) -> AppResult<Value> {
+    use base64::Engine;
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let cache = std::path::Path::new(&home).join("FengheWorkspace/.cache/thumbs");
+    std::fs::create_dir_all(&cache).ok();
+
+    // 用路径 hash 做缓存名
+    let mut h: u64 = 1469598103934665603;
+    for b in path.as_bytes() { h ^= *b as u64; h = h.wrapping_mul(1099511628211); }
+    let png = cache.join(format!("{h:x}.jpg"));
+
+    if !png.exists() {
+        let out = tokio::process::Command::new("ffmpeg")
+            .args(["-y", "-ss", "1", "-i", &path, "-vframes", "1",
+                   "-vf", "scale=320:-2", "-q:v", "4"])
+            .arg(&png)
+            .output()
+            .await
+            .map_err(|e| AppError::Message(format!("ffmpeg 失败: {e}")))?;
+        if !out.status.success() || !png.exists() {
+            return Ok(serde_json::json!({ "ok": false, "dataUrl": "" }));
+        }
+    }
+    let bytes = std::fs::read(&png).map_err(|e| AppError::Message(format!("读图失败: {e}")))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(serde_json::json!({
+        "ok": true,
+        "dataUrl": format!("data:image/jpeg;base64,{b64}"),
+    }))
+}

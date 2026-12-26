@@ -696,3 +696,51 @@ pub async fn hd_generate_voice(
 
     Ok(json!({ "ok": true }))
 }
+
+/// 读取全部画风清单（297 风格 + 30 调色板）
+#[tauri::command]
+pub fn hd_list_styles() -> AppResult<Value> {
+    let proj = handdrawn_project();
+    if !proj.join("scripts/run_story_video.py").exists() {
+        return Err(AppError::Message("手绘项目没找到".into()));
+    }
+    let mut cmd = std::process::Command::new(python_bin());
+    cmd.arg("scripts/run_story_video.py")
+        .args(["--list-styles", "--all-styles", "--json"])
+        .current_dir(&proj)
+        .env_clear()
+        .envs(build_env());
+    let out = cmd.output().map_err(|e| AppError::Message(format!("调用失败: {e}")))?;
+    let txt = String::from_utf8_lossy(&out.stdout).to_string();
+    if txt.trim().is_empty() {
+        return Err(AppError::Message(format!(
+            "读取失败：{}",
+            String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()
+        )));
+    }
+    let v: Value = serde_json::from_str(&txt)
+        .map_err(|e| AppError::Message(format!("解析失败: {e}")))?;
+    Ok(v)
+}
+
+/// 读某张风格示例图，返回 data URL（前端显示缩略图）
+#[tauri::command]
+pub fn hd_style_image(rel: String) -> AppResult<Value> {
+    use base64::Engine;
+    let proj = handdrawn_project();
+    // 限制在项目目录内
+    for seg in rel.split(['/', '\\']) {
+        if seg == ".." { return Err(AppError::Message("非法路径".into())); }
+    }
+    let f = proj.join(&rel);
+    if !f.exists() {
+        return Ok(serde_json::json!({ "ok": false, "dataUrl": "" }));
+    }
+    let bytes = std::fs::read(&f).map_err(|e| AppError::Message(format!("读图失败: {e}")))?;
+    if bytes.len() > 3 * 1024 * 1024 {
+        return Ok(serde_json::json!({ "ok": false, "dataUrl": "" }));
+    }
+    let mime = if rel.ends_with(".png") { "image/png" } else { "image/jpeg" };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(serde_json::json!({ "ok": true, "dataUrl": format!("data:{mime};base64,{b64}") }))
+}

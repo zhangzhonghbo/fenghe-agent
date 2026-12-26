@@ -49,6 +49,8 @@ export default function Clip() {
   const [result, setResult] = useState("");
   const [mode, setMode] = useState<"scene" | "talk">("scene");
   const [running, setRunning] = useState("");
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [showAllVideos, setShowAllVideos] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -58,6 +60,16 @@ export default function Clip() {
   }, [toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  // 视频缩略图（懒加载前 12 个）
+  useEffect(() => {
+    videos.slice(0, 12).forEach((v) => {
+      if (thumbs[v.path]) return;
+      api.clipThumb(v.path).then((r) => {
+        if (r.ok && r.dataUrl) setThumbs((m) => ({ ...m, [v.path]: r.dataUrl }));
+      }).catch(() => {});
+    });
+  }, [videos]);
 
   async function pick(v: Video) {
     setCur(v);
@@ -136,20 +148,37 @@ export default function Clip() {
               <p style={{ fontSize: 11, color: "var(--faint)", marginTop: 4 }}>手绘出片后会自动出现在这里</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-1">
-              {videos.map((v) => (
-                <button key={v.path} onClick={() => pick(v)}
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-left"
-                  style={{
-                    background: cur?.path === v.path ? "var(--accent-soft)" : "var(--surface)",
-                    border: `1px solid ${cur?.path === v.path ? "var(--accent)" : "var(--line)"}`,
-                  }}>
-                  <Film size={13} style={{ color: cur?.path === v.path ? "var(--accent)" : "var(--faint)" }} />
-                  <span className="truncate" style={{ fontSize: 12, color: "var(--text)", flex: 1 }}>{v.name}</span>
-                  <span style={{ fontSize: 10, color: "var(--faint)" }}>{v.sizeMb}MB</span>
+            <>
+              <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))" }}>
+                {(showAllVideos ? videos : videos.slice(0, 8)).map((v) => (
+                  <button key={v.path} onClick={() => pick(v)}
+                    className="rounded-xl overflow-hidden text-left"
+                    style={{
+                      border: `2px solid ${cur?.path === v.path ? "var(--accent)" : "var(--line)"}`,
+                      background: "var(--surface)",
+                    }}>
+                    <div style={{ height: 84, background: "#1a1a1a", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", position: "relative" }}>
+                      {thumbs[v.path]
+                        ? <img src={thumbs[v.path]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        : <Film size={18} style={{ color: "#555" }} />}
+                      <span style={{ position: "absolute", right: 4, bottom: 4, fontSize: 9, background: "rgba(0,0,0,.6)", color: "#fff", padding: "0 4px", borderRadius: 3 }}>
+                        {v.sizeMb}MB
+                      </span>
+                    </div>
+                    <div style={{ padding: "6px 8px" }}>
+                      <div className="truncate" style={{ fontSize: 11, fontWeight: 600, color: "var(--text)" }}>{v.name}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              {videos.length > 8 && (
+                <button onClick={() => setShowAllVideos((x) => !x)}
+                  className="mt-2 w-full rounded-lg py-1.5"
+                  style={{ fontSize: 10.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                  {showAllVideos ? "收起" : `还有 ${videos.length - 8} 个，全部展开`}
                 </button>
-              ))}
-            </div>
+              )}
+            </>
           )}
 
           {/* 场景卡 / 对话 切换 */}

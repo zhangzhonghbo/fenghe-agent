@@ -350,6 +350,8 @@ pub fn run() {
             wechat::wx_auto_status,
             wechat::wx_select,
             handdrawn::hd_check_env,
+            handdrawn::hd_list_styles,
+            handdrawn::hd_style_image,
             handdrawn::hd_generate_storyboard,
             handdrawn::hd_generate_assets,
             handdrawn::hd_regen_scene,
@@ -498,6 +500,7 @@ pub fn run() {
             skills::import_skill_from_source,
             skills::get_skill_content,
             // 开发环境
+            clip::clip_thumb,
             clip::clip_videos,
             clip::clip_probe,
             clip::clip_plan,

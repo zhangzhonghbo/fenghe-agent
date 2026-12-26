@@ -512,6 +512,16 @@ export const api = {
     call<{ ok: boolean; projectId: string }>("content_produce", { projectId }),
   contentExportJson: (projectId: string) => call<string>("content_export_json", { projectId }),
   // ===== 手绘视频 =====
+  hdListStyles: () =>
+    call<{
+      summary: { builtin_styles: number; palettes: number; default_style: string };
+      items: {
+        id: string; name_zh: string; group: string; summary: string;
+        best_for: string[]; color_hint?: string; example_image: string; order: number;
+      }[];
+    }>("hd_list_styles"),
+  hdStyleImage: (rel: string) => call<{ ok: boolean; dataUrl: string }>("hd_style_image", { rel }),
+  clipThumb: (path: string) => call<{ ok: boolean; dataUrl: string }>("clip_thumb", { path }),
   hdCheckEnv: () => call<{ ok: boolean; projectPath: string; missing: string[] }>("hd_check_env"),
   hdGenerateStoryboard: (projectId: string) =>
     call<{ ok: boolean; sceneCount: number; totalDuration: number; scenes: unknown[] }>(

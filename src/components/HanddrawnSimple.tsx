@@ -11,14 +11,13 @@ import { onEvent } from "../lib/events";
  * 用户只做三件事：写故事 / 选画风 / 点生成。其余技术流程自动跑完。
  */
 
-type Style = { id: string; name: string; label: string; preview: string; desc: string };
+type Style = {
+  id: string; name: string; group: string; summary: string;
+  bestFor: string[]; img: string; example: string;
+};
 
-const STYLES: Style[] = [
-  { id: "colored-pencil-diary", name: "彩铅日记", label: "温柔、生活感", preview: "#F4D9C0", desc: "默认，适合讲人和故事" },
-  { id: "ink-line", name: "线描讲解", label: "干净、有说服力", preview: "#E8E2D6", desc: "适合讲道理、拆框架" },
-  { id: "ink-wash", name: "水墨", label: "东方、有味道", preview: "#D8DED2", desc: "适合讲格局、讲势" },
-  { id: "crayon", name: "蜡笔", label: "轻松、接地气", preview: "#F6E0B4", desc: "适合讲段子、讲大白话" },
-];
+/** 首页展示的推荐风格（有示例图的） */
+const FEATURED = ["colored-pencil-diary"];
 
 type Step = { key: string; label: string; state: "wait" | "run" | "done" };
 
@@ -36,17 +35,43 @@ export default function HanddrawnSimple({ onPro, onPickExisting }: {
   const toast = useToast();
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
-  const [style, setStyle] = useState(STYLES[0].id);
+  const [style, setStyle] = useState("colored-pencil-diary");
   const [busy, setBusy] = useState(false);
   const [steps, setSteps] = useState<Step[]>(INIT_STEPS);
   const [log, setLog] = useState("");
   const [percent, setPercent] = useState(0);
   const [result, setResult] = useState<{ video: string; slug: string; projectId: string } | null>(null);
   const [env, setEnv] = useState<{ ok: boolean; missing: string[] } | null>(null);
+  const [styles, setStyles] = useState<Style[]>([]);
+  const [groups, setGroups] = useState<string[]>([]);
+  const [group, setGroup] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const unlisten = useRef<null | (() => void)>(null);
 
   useEffect(() => {
     api.hdCheckEnv().then((e) => setEnv({ ok: e.ok, missing: e.missing ?? [] })).catch(() => setEnv({ ok: false, missing: [] }));
+    api.hdListStyles().then((r) => {
+      const items = (r.items ?? []).map((x) => ({
+        id: x.id,
+        name: (x.name_zh || x.id).replace(/（默认）$/, ""),
+        group: x.group || "其他",
+        summary: x.summary || "",
+        bestFor: x.best_for ?? [],
+        img: "",
+        example: x.example_image || "",
+      }));
+      setStyles(items);
+      const gs: string[] = [];
+      items.forEach((x) => { if (!gs.includes(x.group)) gs.push(x.group); });
+      setGroups(gs);
+      // 加载前 12 张示例图
+      items.slice(0, 12).forEach((it) => {
+        if (!it.example) return;
+        api.hdStyleImage(it.example).then((r2) => {
+          if (r2.ok && r2.dataUrl) setStyles((all) => all.map((y) => y.id === it.id ? { ...y, img: r2.dataUrl } : y));
+        }).catch(() => {});
+      });
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -253,21 +278,53 @@ export default function HanddrawnSimple({ onPro, onPickExisting }: {
           style={{ width: 18, height: 18, background: "var(--violet)", color: "#fff", fontSize: 10, fontWeight: 800 }}>2</span>
         <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>选个画风</span>
       </div>
-      <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))" }}>
-        {STYLES.map((s) => (
+      {/* 分组筛选 */}
+      {groups.length > 1 && (
+        <div className="mb-2 flex flex-wrap gap-1">
+          <button onClick={() => setGroup("")} className="rounded-full"
+            style={{ padding: "2px 10px", fontSize: 10.5, background: group === "" ? "var(--violet)" : "var(--surface-2)", color: group === "" ? "#fff" : "var(--text-dim)", border: "1px solid var(--line)" }}>
+            全部 {styles.length}
+          </button>
+          {groups.slice(0, showAll ? groups.length : 8).map((g) => (
+            <button key={g} onClick={() => setGroup(g)} className="rounded-full"
+              style={{ padding: "2px 10px", fontSize: 10.5, background: group === g ? "var(--violet)" : "var(--surface-2)", color: group === g ? "#fff" : "var(--text-dim)", border: "1px solid var(--line)" }}>
+              {g.length > 10 ? g.slice(0, 10) + "…" : g}
+            </button>
+          ))}
+          {groups.length > 8 && (
+            <button onClick={() => setShowAll((v) => !v)} className="rounded-full"
+              style={{ padding: "2px 10px", fontSize: 10.5, color: "var(--accent)", border: "1px dashed var(--line)" }}>
+              {showAll ? "收起" : `+${groups.length - 8} 组`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 风格网格（带示例图） */}
+      <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(122px,1fr))", maxHeight: 340, overflowY: "auto" }}>
+        {(group ? styles.filter((x) => x.group === group) : styles).map((s) => (
           <button key={s.id} onClick={() => setStyle(s.id)}
             className="rounded-xl overflow-hidden text-left"
             style={{
               border: `2px solid ${style === s.id ? "var(--violet)" : "var(--line)"}`,
               background: "var(--surface)",
             }}>
-            <div style={{ height: 56, background: s.preview }} />
-            <div style={{ padding: "7px 9px" }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>{s.name}</div>
-              <div style={{ fontSize: 10, color: "var(--faint)", marginTop: 1 }}>{s.label}</div>
+            <div style={{ height: 68, background: "var(--surface-3)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+              {s.img
+                ? <img src={s.img} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                : <span style={{ fontSize: 9, color: "var(--faint)" }}>{s.group.slice(0, 6)}</span>}
+            </div>
+            <div style={{ padding: "6px 8px" }}>
+              <div className="truncate" style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text)" }}>{s.name}</div>
+              <div className="truncate" style={{ fontSize: 9.5, color: "var(--faint)", marginTop: 1 }}>
+                {s.bestFor[0] || s.group}
+              </div>
             </div>
           </button>
         ))}
+      </div>
+      <div className="mt-1 text-right" style={{ fontSize: 10, color: "var(--faint)" }}>
+        共 {styles.length} 种画风 · 已选：{styles.find((x) => x.id === style)?.name ?? "彩铅日记"}
       </div>
 
       {/* ③ 生成 */}
