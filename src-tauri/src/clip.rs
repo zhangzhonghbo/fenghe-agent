@@ -292,13 +292,19 @@ cfg = json.load(open(sys.argv[1]))
 W, H = cfg["w"], cfg["h"]
 lines = cfg["lines"]
 out = cfg["out"]
+st = cfg.get("style", {})
+ratio = float(st.get("size", 0.042))
+color = tuple(st.get("color", [255, 255, 255, 255]))
+stroke = tuple(st.get("stroke", [0, 0, 0, 200]))
+bar = bool(st.get("bar", False))
+pos = st.get("position", "bottom")
+align = st.get("align", "center")
 font_path = "/System/Library/Fonts/Hiragino Sans GB.ttc"
-fsize = max(18, int(W * 0.042))
+fsize = max(16, int(W * ratio))
 font = ImageFont.truetype(font_path, fsize)
 for i, text in enumerate(lines):
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # 自动换行
     maxw = int(W * 0.86)
     rows, cur = [], ""
     for ch in text:
@@ -310,16 +316,24 @@ for i, text in enumerate(lines):
     rows = rows[-3:]
     lh = int(fsize * 1.35)
     total = len(rows) * lh
-    y0 = H - int(H * 0.085) - total
+    if pos == "top":
+        y0 = int(H * 0.08)
+    elif pos == "center":
+        y0 = int((H - total) / 2)
+    else:
+        y0 = H - int(H * 0.085) - total
+    if bar:
+        pad = int(fsize * 0.45)
+        d.rectangle([0, y0 - pad, W, y0 + total + pad], fill=(0, 0, 0, int(st.get("barAlpha", 150))))
     for r, row in enumerate(rows):
         tw = d.textlength(row, font=font)
-        x = (W - tw) / 2
+        x = (W - tw) / 2 if align == "center" else int(W * 0.07)
         y = y0 + r * lh
-        # 描边
-        for dx in (-2, -1, 0, 1, 2):
-            for dy in (-2, -1, 0, 1, 2):
-                d.text((x + dx, y + dy), row, font=font, fill=(0, 0, 0, 200))
-        d.text((x, y), row, font=font, fill=(255, 255, 255, 255))
+        if not bar:
+            for dx in (-2, -1, 0, 1, 2):
+                for dy in (-2, -1, 0, 1, 2):
+                    d.text((x + dx, y + dy), row, font=font, fill=stroke)
+        d.text((x, y), row, font=font, fill=color)
     img.save(f"{out}/sub_{i:03d}.png")
 print(json.dumps({"ok": True, "count": len(lines)}))
 "#;
@@ -344,7 +358,15 @@ fn run_py(script: &str, arg: &str) -> AppResult<String> {
 
 /// 给视频烧字幕（自动按句切分、按字数分配时间）
 #[tauri::command]
-pub async fn clip_subtitles(path: String, text: String) -> AppResult<Value> {
+pub async fn clip_subtitles(path: String, text: String, style: Option<String>) -> AppResult<Value> {
+    let style_obj = match style.as_deref().unwrap_or("normal") {
+        "large"   => serde_json::json!({"size":0.056,"color":[255,255,255,255],"position":"bottom"}),
+        "yellow"  => serde_json::json!({"size":0.046,"color":[255,214,64,255],"position":"bottom"}),
+        "bar"     => serde_json::json!({"size":0.040,"color":[255,255,255,255],"position":"bottom","bar":true}),
+        "top"     => serde_json::json!({"size":0.042,"color":[255,255,255,255],"position":"top"}),
+        "center"  => serde_json::json!({"size":0.046,"color":[255,255,255,255],"position":"center"}),
+        _         => serde_json::json!({"size":0.042,"color":[255,255,255,255],"position":"bottom"}),
+    };
     let src = std::path::PathBuf::from(&path);
     if !src.exists() {
         return Err(AppError::Message("视频不存在".into()));
@@ -394,7 +416,7 @@ pub async fn clip_subtitles(path: String, text: String) -> AppResult<Value> {
 
     // 生成字幕层 PNG
     let cfg = serde_json::json!({
-        "w": w, "h": h, "lines": lines, "out": work.to_string_lossy(),
+        "w": w, "h": h, "lines": lines, "out": work.to_string_lossy(), "style": style_obj,
     });
     let cfg_path = work.join("cfg.json");
     std::fs::write(&cfg_path, serde_json::to_string(&cfg)?).ok();

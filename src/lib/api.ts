@@ -492,8 +492,8 @@ export const api = {
   clipVideos: () =>
     call<{ ok: boolean; videos: { path: string; name: string; sizeMb: number; mtime: number }[] }>("clip_videos"),
   clipProbe: (path: string) => call<{ ok: boolean; duration: number }>("clip_probe", { path }),
-  clipSubtitles: (path: string, text: string) =>
-    call<{ ok: boolean; output: string; srt: string; lines: number }>("clip_subtitles", { path, text }),
+  clipSubtitles: (path: string, text: string, style?: string) =>
+    call<{ ok: boolean; output: string; srt: string; lines: number }>("clip_subtitles", { path, text, style: style ?? null }),
   clipPlan: (instruction: string, duration?: number) =>
     call<{ steps?: { op: string; start?: number; end?: number; aspect?: string; rate?: number; desc?: string }[]; summary?: string }>(
       "clip_plan", { instruction, duration: duration ?? null }),

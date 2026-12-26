@@ -52,6 +52,7 @@ export default function Clip() {
   const [mode, setMode] = useState<"scene" | "talk">("scene");
   const [subsOpen, setSubsOpen] = useState(false);
   const [subsText, setSubsText] = useState("");
+  const [subsStyle, setSubsStyle] = useState("normal");
   const [running, setRunning] = useState("");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showAllVideos, setShowAllVideos] = useState(false);
@@ -143,7 +144,7 @@ export default function Clip() {
     setRunning("subs");
     setResult("");
     try {
-      const r = await api.clipSubtitles(cur.path, subsText);
+      const r = await api.clipSubtitles(cur.path, subsText, subsStyle);
       setResult(r.output);
       toast("ok", `字幕烧好了（${r.lines} 句），SRT 也存了一份`);
       setSubsOpen(false);
@@ -250,8 +251,29 @@ export default function Clip() {
 
           {cur && subsOpen && (
             <div className="mt-2 rounded-xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--violet)44" }}>
+              <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>💬 字幕样式</span>
+                {[
+                  { k: "normal", label: "标准白字" },
+                  { k: "large", label: "大字" },
+                  { k: "yellow", label: "黄色" },
+                  { k: "bar", label: "黑底条" },
+                  { k: "top", label: "顶部" },
+                  { k: "center", label: "居中" },
+                ].map((o) => (
+                  <button key={o.k} onClick={() => setSubsStyle(o.k)}
+                    className="rounded-full"
+                    style={{
+                      padding: "2px 10px", fontSize: 10.5,
+                      background: subsStyle === o.k ? "var(--violet)" : "var(--surface-2)",
+                      color: subsStyle === o.k ? "#fff" : "var(--text-dim)",
+                      border: "1px solid var(--line)",
+                      fontWeight: subsStyle === o.k ? 700 : 500,
+                    }}>{o.label}</button>
+                ))}
+              </div>
               <div className="flex items-center gap-2 mb-1.5">
-                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>💬 字幕文字</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>字幕文字</span>
                 <span style={{ fontSize: 10.5, color: "var(--faint)" }}>用句号断句，会自动按字数分配时间</span>
                 <button onClick={() => setSubsOpen(false)} className="ml-auto" style={{ fontSize: 10.5, color: "var(--faint)" }}>关闭</button>
               </div>
