@@ -64,6 +64,7 @@ pub struct AssistData {
     pub sent_day: String,
     pub sent_today: usize,
     pub last_scan: String,
+    pub last_tick: String,
 }
 
 pub struct AssistStore(pub Mutex<AssistData>);
@@ -221,27 +222,24 @@ pub async fn wx_assist_read(
     .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }
 
-/// 生成私助回复（先答问题，再给一个「约电话」邀约）
-#[tauri::command]
-pub async fn wx_assist_draft(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AssistStore>,
-    chat: String,
-    messages: Value,
+/// 核心：生成私助回复（命令与后端循环共用）
+pub async fn draft_core(
+    app: &tauri::AppHandle,
+    chat: &str,
+    messages: &Value,
 ) -> AppResult<Value> {
     use tauri::Manager;
     let (invites, stage) = {
-        let d = state.0.lock().unwrap();
-        (d.invites.get(&chat).copied().unwrap_or(0),
+        let st = app.state::<AssistStore>();
+        let d = st.0.lock().unwrap();
+        (d.invites.get(chat).copied().unwrap_or(0),
          d.queue.iter().find(|q| q.chat_name == chat).map(|q| q.stage.clone()).unwrap_or_default())
     };
 
-    // 知识库（数字分身）
     let kb_state = app.state::<crate::kb::KbStore>();
     let items: Vec<crate::kb::KbItem> = kb_state.0.lock().unwrap().clone();
     let kb_block = crate::kb::build_context_block(&items, &format!("{chat} 价格 服务 邀约"), 1400);
 
-    // 对话文本
     let mut ctx = String::new();
     if let Some(arr) = messages.as_array() {
         let start = arr.len().saturating_sub(14);
@@ -294,6 +292,16 @@ pub async fn wx_assist_draft(
         "inviteLevel": if invites >= 3 { "none" } else if stage == "intent" || stage == "trust" { "phone" } else { "light" },
         "invites": invites,
     }))
+}
+
+/// 命令：生成私助回复
+#[tauri::command]
+pub async fn wx_assist_draft(
+    app: tauri::AppHandle,
+    chat: String,
+    messages: Value,
+) -> AppResult<Value> {
+    draft_core(&app, &chat, &messages).await
 }
 
 /// 发送并记账
@@ -407,7 +415,7 @@ pub async fn wx_assist_auto(
         let messages = cur.get("messages").cloned().unwrap_or(serde_json::json!([]));
 
         // 生成
-        let draft = wx_assist_draft(app.clone(), state.clone(), chat.clone(), messages).await;
+        let draft = draft_core(&app, &chat, &messages).await;
         let Ok(draft) = draft else {
             errors.push(format!("{chat}: 生成失败"));
             continue;
@@ -446,4 +454,179 @@ pub async fn wx_assist_auto(
     }
 
     Ok(serde_json::json!({ "ok": true, "handled": handled, "errors": errors }))
+}
+
+// ==================== 后端定时循环（不依赖界面是否打开）====================
+
+fn scan_once(app: &tauri::AppHandle) -> AppResult<usize> {
+    use tauri::Manager;
+    let lock = app.state::<crate::wechat::WxLock>();
+    let a = lock.0.clone();
+    let chats = crate::wechat::run_bridge_public(&a, &["list".into()], 20)?;
+    let list = chats.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    let greet = app.state::<crate::greet::GreetStore>();
+    let st = app.state::<AssistStore>();
+    let mut d = st.0.lock().unwrap();
+    let cfg = d.config.clone();
+    if !cfg.enabled { return Ok(0); }
+    let mut added = 0;
+    for c in &list {
+        let name = c.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let preview = c.get("preview").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let unread = c.get("unread").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if name.is_empty() { continue; }
+        if preview.contains(": ") || name.contains("群") { continue; }
+        if d.queue.iter().any(|q| q.chat_name == name) { continue; }
+        let (ok, tag, stage) = is_allowed(&name, &cfg, &greet);
+        if !ok { continue; }
+        if !unread.contains('[') { continue; }
+        d.queue.push(QueueItem {
+            chat_name: name, preview, unread,
+            first_seen: chrono::Local::now().to_rfc3339(),
+            tag, stage, status: "pending".into(),
+        });
+        added += 1;
+    }
+    d.last_scan = chrono::Local::now().to_rfc3339();
+    let _ = save(&d);
+    Ok(added)
+}
+
+fn send_no_state(app: &tauri::AppHandle, chat: &str) -> AppResult<()> {
+    use tauri::Manager;
+    let lock = app.state::<crate::wechat::WxLock>();
+    let a = lock.0.clone();
+    crate::wechat::run_bridge_public(&a, &["status".into()], 6)?;
+    Ok(())
+}
+
+/// 一次完整巡检+自动回复
+pub fn tick(app: &tauri::AppHandle, force: bool) -> AppResult<Value> {
+    use tauri::Manager;
+    let st = app.state::<AssistStore>();
+    let (cfg, pending, sent_today) = {
+        let d = st.0.lock().unwrap();
+        let today = now_day();
+        let sent = if d.sent_day == today { d.sent_today } else { 0 };
+        (d.config.clone(), d.queue.iter().filter(|q| q.status == "pending")
+            .map(|q| q.chat_name.clone()).collect::<Vec<_>>(), sent)
+    };
+    if !cfg.enabled { return Ok(serde_json::json!({"ok":true,"skipped":"未开启"})); }
+    if !force && !in_window(&cfg) { return Ok(serde_json::json!({"ok":true,"skipped":"不在时间窗"})); }
+
+    // 巡检
+    let added = scan_once(app).unwrap_or(0);
+
+    if !cfg.auto_send {
+        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"mode":"draft"}));
+    }
+    if sent_today >= cfg.daily_max {
+        return Ok(serde_json::json!({"ok":true,"added":added,"sent":0,"skipped":"已达今日上限"}));
+    }
+
+    // 逐条自动回复
+    let lock = app.state::<crate::wechat::WxLock>();
+    let mut handled = 0;
+    let mut errors: Vec<String> = Vec::new();
+    let budget = cfg.auto_batch.min(cfg.daily_max.saturating_sub(sent_today));
+    for chat in pending.into_iter().take(budget) {
+        let a = lock.0.clone();
+        let c2 = chat.clone();
+        // 读
+        let cur = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::wechat::run_bridge2(&a, "select", serde_json::json!({"name": c2}), 20)
+                .and_then(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    crate::wechat::run_bridge_public(&a, &["current".into()], 20)
+                })
+        }));
+        let messages = match cur {
+            Ok(Ok(v)) => v.get("messages").cloned().unwrap_or(serde_json::json!([])),
+            _ => { errors.push(format!("{chat}: 读取失败")); continue; }
+        };
+
+        // 生成（在同步线程里 block_on 异步 LLM 调用）
+        let draft = tauri::async_runtime::block_on(draft_core(app, &chat, &messages));
+        let draft = match draft {
+            Ok(d) => d,
+            Err(e) => { errors.push(format!("{chat}: 生成失败 {e}")); continue; }
+        };
+        let text = draft.get("candidates").and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("text"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("").to_string();
+        if text.trim().is_empty() { errors.push(format!("{chat}: 内容为空")); continue; }
+        let invited = draft.get("inviteLevel").and_then(|v| v.as_str()) == Some("phone");
+
+        // 发
+        let a2 = lock.0.clone();
+        let c3 = chat.clone();
+        let t3 = text.clone();
+        let sent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::wechat::run_bridge2(&a2, "send", serde_json::json!({"text": t3}), 30)
+        }));
+        match sent {
+            Ok(Ok(_)) => {}
+            _ => { errors.push(format!("{chat}: 发送失败")); continue; }
+        }
+
+        {
+            let mut d = st.0.lock().unwrap();
+            let today = now_day();
+            if d.sent_day != today { d.sent_day = today; d.sent_today = 0; }
+            d.sent_today += 1;
+            d.handled.insert(chat.clone(), chrono::Local::now().to_rfc3339());
+            if invited { *d.invites.entry(chat.clone()).or_insert(0) += 1; }
+            d.queue.retain(|q| q.chat_name != chat);
+            let _ = save(&d);
+        }
+        handled += 1;
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
+
+    Ok(serde_json::json!({"ok":true,"added":added,"sent":handled,"errors":errors,"mode":"auto"}))
+}
+
+/// 启动后端循环：每 30 秒看一次，到了间隔就跑一轮
+pub fn start_loop(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            let should = {
+                use tauri::Manager;
+                let st = app.state::<AssistStore>();
+                let d = st.0.lock().unwrap();
+                if !d.config.enabled { false }
+                else {
+                    let last = chrono::DateTime::parse_from_rfc3339(&d.last_tick).ok()
+                        .map(|t| t.with_timezone(&chrono::Local));
+                    let elapsed_min = last.map(|t| (chrono::Local::now() - t).num_minutes()).unwrap_or(999);
+                    elapsed_min >= d.config.interval_min.max(1)
+                }
+            };
+            if !should { continue; }
+            {
+                use tauri::Manager;
+                let st = app.state::<AssistStore>();
+                let mut d = st.0.lock().unwrap();
+                d.last_tick = chrono::Local::now().to_rfc3339();
+                let _ = save(&d);
+            }
+            let app2 = app.clone();
+            let _ = tauri::async_runtime::spawn(async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = tick(&app2, false);
+                }).await;
+            });
+        }
+    });
+}
+
+/// 命令：立即跑一轮（用户点按钮 / 开启后立刻生效）
+#[tauri::command]
+pub async fn wx_assist_run_now(app: tauri::AppHandle) -> AppResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || tick(&app, true))
+        .await
+        .map_err(|e| AppError::Message(format!("任务失败: {e}")))?
 }

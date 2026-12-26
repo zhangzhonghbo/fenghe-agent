@@ -55,13 +55,8 @@ export default function WxAssist() {
     if (timer.current) window.clearInterval(timer.current);
     if (!cfg?.enabled) return;
     const ms = Math.max(3, cfg.intervalMin) * 60_000;
-    timer.current = window.setInterval(async () => {
-      try {
-        await api.wxAssistScan();
-        if (cfg.autoSend) await api.wxAssistAuto();
-        load();
-      } catch { /* 静默 */ }
-    }, ms);
+    // 后端已经在自己跑，这里只负责刷新界面
+    timer.current = window.setInterval(() => { load(); }, ms);
     return () => { if (timer.current) window.clearInterval(timer.current); };
   }, [cfg?.enabled, cfg?.autoSend, cfg?.intervalMin, load]);
 
@@ -113,9 +108,11 @@ export default function WxAssist() {
   async function scan() {
     setBusy("scan");
     try {
-      const r = await api.wxAssistScan();
-      if (r.note) toast("error", r.note);
-      else toast("ok", `扫描完成，新增 ${r.added} 条待处理`);
+      const r = await api.wxAssistRunNow();
+      if (r.skipped) toast("error", r.skipped);
+      else if ((r.sent ?? 0) > 0) toast("ok", `已自动回 ${r.sent} 条，新增 ${r.added ?? 0} 条待处理`);
+      else toast("ok", `巡检完成，新增 ${r.added ?? 0} 条待处理`);
+      if ((r.errors ?? []).length > 0) toast("error", (r.errors ?? []).join("；"));
       load();
     } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
@@ -165,7 +162,12 @@ export default function WxAssist() {
         <Bot size={15} style={{ color: "var(--accent)" }} />
         <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>微信 AI 私助</span>
 
-        <button onClick={() => cfg && saveCfg({ enabled: !cfg.enabled })}
+        <button onClick={async () => {
+          if (!cfg) return;
+          const next = !cfg.enabled;
+          await saveCfg({ enabled: next });
+          if (next) { try { await api.wxAssistRunNow(); load(); } catch { /* ignore */ } }
+        }}
           className="ml-2 flex items-center gap-1.5 rounded-full"
           style={{
             padding: "3px 14px", fontSize: 11.5, fontWeight: 700,
@@ -198,7 +200,7 @@ export default function WxAssist() {
           <button onClick={scan} disabled={!!busy}
             className="flex items-center gap-1 rounded-lg"
             style={{ padding: "4px 12px", fontSize: 11.5, fontWeight: 600, background: "var(--accent)", color: "#fff", opacity: busy ? 0.6 : 1 }}>
-            {busy === "scan" ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} 立即巡检
+            {busy === "scan" ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} 立即跑一轮
           </button>
         </div>
       </div>

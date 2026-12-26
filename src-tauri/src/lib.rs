@@ -253,6 +253,9 @@ pub fn run() {
             shutdown: Mutex::new(None),
         })
         .setup(|app| {
+            // 启动微信私助后端循环（不依赖界面是否打开）
+            wxassist::start_loop(app.handle().clone());
+
             // 注入常用工具链 PATH（Dock 启动的 App 不继承 shell 的 PATH，ffmpeg/node 等会"找不到"）
             {
                 let extra = [
@@ -310,6 +313,7 @@ pub fn run() {
             wxassist::wx_assist_send,
             wxassist::wx_assist_skip,
             wxassist::wx_assist_auto,
+            wxassist::wx_assist_run_now,
             wechat::wx_status,
             wechat::wx_restart_bridge,
             wechat::wx_current,

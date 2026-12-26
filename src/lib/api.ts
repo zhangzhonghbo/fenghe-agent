@@ -437,6 +437,7 @@ export const api = {
   wxAssistSend: (chat: string, text: string, invited?: boolean) =>
     call<{ ok: boolean }>("wx_assist_send", { chat, text, invited: invited ?? false }),
   wxAssistSkip: (chat: string) => call<{ ok: boolean }>("wx_assist_skip", { chat }),
+  wxAssistRunNow: () => call<{ ok: boolean; added?: number; sent?: number; skipped?: string; errors?: string[] }>("wx_assist_run_now"),
   wxAssistAuto: () => call<{ ok: boolean; handled: number; note?: string; errors?: string[] }>("wx_assist_auto"),
   wxStatus: () => call<{ ok: boolean; trusted: boolean; wechatRunning: boolean; chatOpen?: boolean; chatTitle?: string }>("wx_status"),
   wxCurrent: () =>
