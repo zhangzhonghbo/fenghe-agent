@@ -207,15 +207,36 @@ pub async fn wx_assist_read(
     let a = lock.0.clone();
     let chat2 = chat.clone();
     tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
-        let sel = crate::wechat::run_bridge2(&a, "select", serde_json::json!({ "name": chat2 }), 20)?;
-        if sel.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-            return Err(AppError::Message(format!("打不开「{chat2}」（不在最近会话里）")));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        let cur = crate::wechat::run_bridge_public(&a, &["current".into()], 20)?;
-        let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
-        if !title.contains(&chat2) && !chat2.contains(&title) {
-            return Err(AppError::Message(format!("当前会话是「{title}」，没切过去")));
+        // ① 先看当前会话是不是就是它（跟随模式下通常已经是，省去切换）
+        let mut cur = crate::wechat::run_bridge_public(&a, &["current".into()], 20)?;
+        let mut title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        let matched = title.contains(&chat2) || chat2.contains(&title);
+
+        if !matched {
+            // ② 不是就尝试切换
+            let sel = crate::wechat::run_bridge2(&a, "select", serde_json::json!({ "name": chat2 }), 25);
+            match sel {
+                Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    cur = crate::wechat::run_bridge_public(&a, &["current".into()], 20)?;
+                    title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    if !(title.contains(&chat2) || chat2.contains(&title)) {
+                        return Err(AppError::Message(format!(
+                            "没切到「{chat2}」（当前是「{title}」）。请先在微信里点开这个会话，再回来点读并回。"
+                        )));
+                    }
+                }
+                Ok(_) => {
+                    return Err(AppError::Message(format!(
+                        "「{chat2}」不在微信会话列表可见范围里。请先在微信里点开它，再回来点读并回。"
+                    )));
+                }
+                Err(e) => {
+                    return Err(AppError::Message(format!(
+                        "切换会话失败（{e}）。请先在微信里点开「{chat2}」，再回来点读并回。"
+                    )));
+                }
+            }
         }
         Ok(serde_json::json!({
             "ok": true, "chatTitle": title,
@@ -681,9 +702,31 @@ pub fn start_loop(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         // 心跳：证明循环真的在跑（便于诊断）
         let hb = crate::paths::app_data_dir().join("wx_assist_heartbeat.txt");
+        let mut last_full = chrono::Local::now() - chrono::Duration::seconds(120);
         loop {
             let _ = std::fs::write(&hb, format!("{}", chrono::Local::now().to_rfc3339()));
-            std::thread::sleep(std::time::Duration::from_secs(30));
+
+            // 每 10 秒：轻量跟随检查（只读当前会话）
+            {
+                let app3 = app.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = follow_check(&app3);
+                }));
+            }
+
+            // 满足间隔才做完整扫描 + 自动发送
+            let interval_min = {
+                use tauri::Manager;
+                let st = app.state::<AssistStore>();
+                let d = st.0.lock().unwrap();
+                d.config.interval_min.max(1)
+            };
+            if (chrono::Local::now() - last_full).num_minutes() < interval_min {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                continue;
+            }
+            last_full = chrono::Local::now();
+            std::thread::sleep(std::time::Duration::from_secs(1));
             let should = {
                 use tauri::Manager;
                 let st = app.state::<AssistStore>();
@@ -926,4 +969,46 @@ pub fn recent_wechat_messages_diag(minutes: i64) -> (Vec<(String, String)>, Stri
 
 pub fn recent_wechat_messages(minutes: i64) -> Vec<(String, String)> {
     recent_wechat_messages_diag(minutes).0
+}
+
+/// 轻量跟随检查：只读当前打开的会话，客户来新消息就立刻入队
+/// （不依赖界面是否打开，10 秒一次，代价只有 1 次桥接调用）
+pub fn follow_check(app: &tauri::AppHandle) -> usize {
+    use tauri::Manager;
+    let st = app.state::<AssistStore>();
+    let cfg = {
+        let d = st.0.lock().unwrap();
+        if !d.config.enabled { return 0; }
+        d.config.clone()
+    };
+    let lock = app.state::<crate::wechat::WxLock>();
+    let a = lock.0.clone();
+    let Ok(cur) = crate::wechat::run_bridge_public(&a, &["current".into()], 12) else { return 0 };
+    let title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    if title.is_empty() || title.contains("群") { return 0; }
+    let last = cur.get("messages").and_then(|m| m.as_array())
+        .and_then(|arr| arr.iter().rev().find_map(|m| {
+            let k = m.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            if k == "text" { m.get("text").and_then(|t| t.as_str()).map(|s| s.trim().to_string()) } else { None }
+        }))
+        .unwrap_or_default();
+    if last.is_empty() { return 0; }
+
+    let greet = app.state::<crate::greet::GreetStore>();
+    let mut d = st.0.lock().unwrap();
+    let prev = d.last_msg.get(&title).cloned().unwrap_or_default();
+    if last == prev { return 0; }                     // 没变化
+    if d.queue.iter().any(|q| q.chat_name == title) { return 0; } // 已在队列
+    let (ok, tag, stage) = is_allowed(&title, &cfg, &greet);
+    if !ok { return 0; }
+    d.queue.push(QueueItem {
+        chat_name: title.clone(),
+        preview: last.chars().take(60).collect::<String>(),
+        unread: "[跟随]".into(),
+        first_seen: chrono::Local::now().to_rfc3339(),
+        tag, stage, status: "pending".into(),
+    });
+    d.last_msg.insert(title, last);
+    let _ = save(&d);
+    1
 }

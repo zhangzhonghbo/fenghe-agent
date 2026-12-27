@@ -21,7 +21,7 @@ const STAGE_CN: Record<string, string> = {
 export default function WxAssist() {
   const toast = useToast();
   const [follow, setFollow] = useState<boolean>(() => {
-    try { return localStorage.getItem("fh_wx_follow") === "1"; } catch { return false; }
+    try { return localStorage.getItem("fh_wx_follow") !== "0"; } catch { return true; }
   });
   const seenRef = useRef<Record<string, string>>({});
 
@@ -252,7 +252,7 @@ export default function WxAssist() {
           const next = !follow;
           setFollow(next);
           try { localStorage.setItem("fh_wx_follow", next ? "1" : "0"); } catch { /* ignore */ }
-          toast(next ? "ok" : "info", next ? "已开启跟随：你打开哪个客户，它就来新消息时自动准备回复" : "已关闭跟随");
+          toast(next ? "ok" : "info", next ? "已开启跟随（后台也生效，不用开着本页）" : "已关闭前台跟随（后台仍会扫描）");
         }}
           className="flex items-center gap-1 rounded-full"
           style={{
