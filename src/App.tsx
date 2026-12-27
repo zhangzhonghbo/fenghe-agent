@@ -27,6 +27,7 @@ import AgentsPage from "./pages/Agents";
 import KnowledgePage from "./pages/Knowledge";
 import WarRoomPage from "./pages/WarRoom";
 import WxAssistPage from "./pages/WxAssist";
+import HelpPage from "./pages/Help";
 import HanddrawnPage from "./pages/Handdrawn";
 import ClipPage from "./pages/Clip";
 import GroupOpsPage from "./pages/GroupOps";
@@ -72,6 +73,7 @@ export type RouteKey =
   | "skills"
   | "relay"
   | "settings"
+  | "help"
   | "about";
 
 /** 顶栏一级标签（参考新版：问AI / 办公 / 开发） */
@@ -114,6 +116,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
     group: "系统",
     items: [
       { key: "settings", label: "设置", icon: <SettingsIcon /> },
+      { key: "help", label: "使用说明", icon: <BookOpen /> },
       { key: "about", label: "关于", icon: <Info /> },
     ],
   },
@@ -121,7 +124,7 @@ const SUB_NAV: { group: string; items: { key: RouteKey; label: string; icon: Rea
 
 /** 简洁模式（默认）：只给老板看的经营模块 */
 const SIMPLE_OK: RouteKey[] = [
-  "ask", "office", "warroom", "wxassist", "wechat", "groupops",
+  "ask", "office", "warroom", "wxassist", "help", "wechat", "groupops",
   "bizagent", "bizwork", "knowledge", "memo", "handdrawn", "clip",
   "settings", "about",
 ];
@@ -361,6 +364,7 @@ function Shell() {
         {route === "skills" && <Skills />}
         {route === "relay" && <Relay />}
         {route === "settings" && <Settings />}
+        {route === "help" && <HelpPage />}
         {route === "about" && <About />}
       </main>
       <AssistantFab />

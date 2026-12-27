@@ -14,6 +14,7 @@ import AgentListPage from "./pages/AgentList";
 import AgentWorkPage from "./pages/AgentWork";
 import MemoPadPage from "./pages/MemoPad";
 import WxAssistPage from "./pages/WxAssist";
+import HelpPage from "./pages/Help";
 import AssistantFab from "./components/AssistantFab";
 import FirstRunGuide from "./components/FirstRunGuide";
 import KnowledgePage from "./pages/Knowledge";
@@ -31,7 +32,7 @@ import AboutPage from "./pages/About";
  *   设置     → 模型 + 授权
  */
 
-type Route = "chat" | "warroom" | "greet" | "contacts" | "groupops" | "wxassist" | "agents" | "agentwork" | "memo" | "kb" | "talk" | "settings" | "about";
+type Route = "chat" | "warroom" | "greet" | "contacts" | "groupops" | "wxassist" | "agents" | "agentwork" | "memo" | "kb" | "help" | "talk" | "settings" | "about";
 
 const NAV: { key: Route; label: string; icon: React.ReactNode; desc: string }[] = [
   { key: "warroom", label: "作战台", icon: <ClipboardCheck size={16} />, desc: "今天该做什么，勾选后批量处理" },
@@ -41,6 +42,7 @@ const NAV: { key: Route; label: string; icon: React.ReactNode; desc: string }[] 
   { key: "groupops", label: "群运营", icon: <Megaphone size={16} />, desc: "群里找机会、AI 拟发言、朋友圈排期" },
   { key: "agents", label: "智能体", icon: <Bot size={16} />, desc: "三线六岗 + 回复岗位，可自己改指令" },
   { key: "memo", label: "备忘本", icon: <Notebook size={16} />, desc: "随手记，置顶排在前面" },
+  { key: "help", label: "使用说明", icon: <BookOpen size={16} />, desc: "为什么这样设计 + 各模块怎么用" },
   { key: "kb", label: "数字分身", icon: <BookOpen size={16} />, desc: "把你的产品资料、价格口径、说话方式喂给 AI" },
   { key: "talk", label: "话术设置", icon: <Sparkles size={16} />, desc: "岗位策略 + 客户异议库" },
   { key: "settings", label: "设置", icon: <SettingsIcon size={16} />, desc: "模型、授权" },
@@ -140,6 +142,7 @@ function Shell() {
             {route === "agentwork" && (
               <AgentWorkPage agentId={agentId} onBack={() => setRoute("agents")} />
             )}
+            {route === "help" && <HelpPage />}
             {route === "kb" && <KnowledgePage />}
             {route === "talk" && <TalkSettingsPage />}
             {route === "settings" && <SettingsPage liteMode />}
