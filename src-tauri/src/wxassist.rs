@@ -22,6 +22,9 @@ pub struct AssistConfig {
     pub whitelist: Vec<String>,
     /// 每轮自动最多处理几条
     pub auto_batch: usize,
+    /// 只回「客户」标签（默认 false = 客户/朋友/家人 都回）
+    #[serde(default)]
+    pub only_customers: bool,
 }
 
 impl Default for AssistConfig {
@@ -35,6 +38,7 @@ impl Default for AssistConfig {
             daily_max: 20,
             whitelist: vec![],
             auto_batch: 3,
+            only_customers: false,
         }
     }
 }
@@ -108,7 +112,14 @@ fn is_allowed(chat: &str, cfg: &AssistConfig, greet: &crate::greet::GreetStore) 
     if let Some(f) = d.friends.iter().find(|f| f.name == chat) {
         let tag = f.tags.first().cloned().unwrap_or_default();
         let stage = f.stage.clone();
-        let ok = tag == "客户" || matches!(stage.as_str(), "intent" | "trust" | "deal" | "repurchase");
+        let stage_ok = matches!(stage.as_str(), "intent" | "trust" | "deal" | "repurchase");
+        let ok = if cfg.only_customers {
+            // 严格模式：只回客户 + 意向以上的
+            tag == "客户" || stage_ok
+        } else {
+            // 默认：除了「同行 / 服务商 / 未分类」以外都回（客户、朋友、家人、其他）
+            !matches!(tag.as_str(), "同行" | "服务商" | "未分类" | "") || stage_ok
+        };
         return (ok, tag, stage);
     }
     (false, "".into(), "".into())

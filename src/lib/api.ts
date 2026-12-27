@@ -420,7 +420,7 @@ export const api = {
       config: {
         enabled: boolean; autoSend: boolean; intervalMin: number;
         windowStart: string; windowEnd: string; dailyMax: number;
-        whitelist: string[]; autoBatch: number;
+        whitelist: string[]; autoBatch: number; onlyCustomers: boolean;
       };
       queue: { chatName: string; preview: string; unread: string; tag: string; stage: string; status: string }[];
       sentToday: number;

@@ -8,7 +8,7 @@ import { useToast } from "../components/UI";
 type Cfg = {
   enabled: boolean; autoSend: boolean; intervalMin: number;
   windowStart: string; windowEnd: string; dailyMax: number;
-  whitelist: string[]; autoBatch: number;
+  whitelist: string[]; autoBatch: number; onlyCustomers: boolean;
 };
 type Item = { chatName: string; preview: string; unread: string; tag: string; stage: string; status: string };
 type Msg = { kind: string; text: string };
@@ -310,6 +310,15 @@ export default function WxAssist() {
             <span style={{ fontSize: 10.5, color: "var(--faint)" }}>每日上限</span>
             <input type="number" min={1} value={cfg.dailyMax} onChange={(e) => saveCfg({ dailyMax: Number(e.target.value) || 20 })}
               style={{ width: 80, padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" }} />
+          </label>
+          <label className="flex items-center gap-1.5" style={{ cursor: "pointer", paddingBottom: 4 }}>
+            <input type="checkbox" checked={!!cfg.onlyCustomers}
+              onChange={(e) => saveCfg({ onlyCustomers: e.target.checked })}
+              style={{ accentColor: "var(--violet)", width: 13, height: 13 }} />
+            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>只回「客户」标签</span>
+            <span style={{ fontSize: 10, color: "var(--faint)" }}>
+              （默认：客户+朋友+家人都回）
+            </span>
           </label>
           <label className="flex flex-col gap-1">
             <span style={{ fontSize: 10.5, color: "var(--faint)" }}>每轮自动处理</span>
