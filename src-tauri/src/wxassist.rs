@@ -213,30 +213,11 @@ pub async fn wx_assist_read(
         let matched = title.contains(&chat2) || chat2.contains(&title);
 
         if !matched {
-            // ② 不是就尝试切换
-            let sel = crate::wechat::run_bridge2(&a, "select", serde_json::json!({ "name": chat2 }), 25);
-            match sel {
-                Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
-                    std::thread::sleep(std::time::Duration::from_millis(700));
-                    cur = crate::wechat::run_bridge_public(&a, &["current".into()], 20)?;
-                    title = cur.get("chatTitle").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                    if !(title.contains(&chat2) || chat2.contains(&title)) {
-                        return Err(AppError::Message(format!(
-                            "没切到「{chat2}」（当前是「{title}」）。请先在微信里点开这个会话，再回来点读并回。"
-                        )));
-                    }
-                }
-                Ok(_) => {
-                    return Err(AppError::Message(format!(
-                        "「{chat2}」不在微信会话列表可见范围里。请先在微信里点开它，再回来点读并回。"
-                    )));
-                }
-                Err(e) => {
-                    return Err(AppError::Message(format!(
-                        "切换会话失败（{e}）。请先在微信里点开「{chat2}」，再回来点读并回。"
-                    )));
-                }
-            }
+            // 零鼠标原则：不自动切换会话（切换要点鼠标、会抢焦点）
+            return Err(AppError::Message(format!(
+                "请先在微信里点开「{chat2}」（当前打开的是「{title}」），再回来点「读并回」。\n\
+                 助手不自动切会话，就是为了不抢你的鼠标。"
+            )));
         }
         Ok(serde_json::json!({
             "ok": true, "chatTitle": title,
@@ -502,8 +483,7 @@ fn scan_once(app: &tauri::AppHandle) -> AppResult<Value> {
     for (n, pv) in &notices {
         seen.push((n.clone(), pv.clone(), "[通知]".into()));
     }
-    let _ = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": 30 }), 15);
-    std::thread::sleep(std::time::Duration::from_millis(350));
+    // 零鼠标原则：不滚动、不点击、不激活微信，只读当前可见内容
     let mut merge = |r: Value, seen: &mut Vec<(String, String, String)>| {
         if let Some(list) = r.get("chats").and_then(|c| c.as_array()) {
             for c in list {
@@ -518,12 +498,7 @@ fn scan_once(app: &tauri::AppHandle) -> AppResult<Value> {
         }
     };
     if let Ok(r) = crate::wechat::run_bridge_public(&a, &["list".into()], 20) { merge(r, &mut seen); }
-    if let Ok(r) = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": -6 }), 15) {
-        std::thread::sleep(std::time::Duration::from_millis(350));
-        merge(r, &mut seen);
-    }
-    // 滚回顶部，别把用户的列表留在下面
-    let _ = crate::wechat::run_bridge2(&a, "scroll", serde_json::json!({ "notches": 30 }), 12);
+    // 不做任何滚动（避免抢鼠标）
 
     let cur = crate::wechat::run_bridge_public(&a, &["current".into()], 15).ok();
 
@@ -642,11 +617,15 @@ pub fn tick(app: &tauri::AppHandle, force: bool) -> AppResult<Value> {
         let c2 = chat.clone();
         // 读
         let cur = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::wechat::run_bridge2(&a, "select", serde_json::json!({"name": c2}), 20)
-                .and_then(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(700));
-                    crate::wechat::run_bridge_public(&a, &["current".into()], 20)
-                })
+            // 不切会话：只读当前打开的会话，若不是目标就跳过（不抢鼠标）
+            crate::wechat::run_bridge_public(&a, &["current".into()], 20).and_then(|v| {
+                let t = v.get("chatTitle").and_then(|x| x.as_str()).unwrap_or("");
+                if t.contains(&c2) || c2.contains(t) {
+                    Ok(v)
+                } else {
+                    Err(AppError::Message("不是当前会话".into()))
+                }
+            })
         }));
         let messages = match cur {
             Ok(Ok(v)) => v.get("messages").cloned().unwrap_or(serde_json::json!([])),
