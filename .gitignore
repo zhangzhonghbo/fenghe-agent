@@ -7,3 +7,15 @@ tools/.secret
 *.dmg
 .DS_Store
 logs/
+
+# 运行时个人数据（永远不要提交）
+memo.json
+greet.json
+kb.json
+settings.json
+wx_assist.json
+wx_assist_heartbeat.txt
+contacts*.json
+*.secret
+.cargohome/
+backup/
