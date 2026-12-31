@@ -1,0 +1,85 @@
+name: Build Windows packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (full platform)
+        env:
+          TAURI_CONFIG: ${{ format('{0}', '') }}
+        run: pnpm tauri build --bundles nsis
+        continue-on-error: false
+
+      - name: Collect full build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          $exe = Get-ChildItem -Recurse -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-platform-${{ github.ref_name }}-Windows-x64-setup.exe" }
+          Get-ChildItem -Recurse -Path src-tauri/target/release -Filter *.exe |
+            Where-Object { $_.DirectoryName -notmatch 'bundle' -and $_.Name -match 'fenghe' } |
+            Select-Object -First 1 |
+            ForEach-Object { Copy-Item $_.FullName "dist-win/fenghe-platform-${{ github.ref_name }}-Windows-x64-portable.exe" }
+          Get-ChildItem dist-win
+
+      - name: Build (lite edition)
+        run: pnpm tauri build --config src-tauri/tauri.lite.conf.json --features lite --bundles nsis
+        continue-on-error: true
+
+      - name: Collect lite build
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-wxcs-${{ github.ref_name }}-Windows-x64-setup.exe" -Force }
+          Get-ChildItem dist-win
+
+      - name: Zip artifacts
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist-win/* -DestinationPath "fenghe-${{ github.ref_name }}-Windows-x64.zip" -Force
+          Get-ChildItem *.zip
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: fenghe-*-Windows-x64.zip
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: dist-win/*
