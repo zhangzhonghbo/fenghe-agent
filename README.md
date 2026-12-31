@@ -45,6 +45,13 @@
 
 ---
 
+## 下载安装
+
+最新安装包见 [Releases](https://github.com/zhangzhonghbo/fenghe-agent/releases/latest)：
+
+- `fenghe-platform_*.dmg` — 全功能版
+- `fenghe-wxcs_*.dmg` — 微信经营精简版
+
 ## 安装
 
 1. 下载对应 `.dmg`，拖进「应用程序」
