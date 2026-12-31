@@ -11,7 +11,15 @@
 [![Downloads](https://img.shields.io/github/downloads/zhangzhonghbo/fenghe-agent/total?color=A84B35)](https://github.com/zhangzhonghbo/fenghe-agent/releases)
 [![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-8B8B8B)](LICENSE)
 
-[下载安装](#-下载安装) · [功能说明](docs/FEATURES.md) · [安装教程](docs/INSTALL.md) · [常见问题](docs/FAQ.md)
+[下载安装](#-下载安装) · [功能说明](docs/FEATURES.md) · [使用场景](docs/USE-CASES.md) · [安装教程](docs/INSTALL.md) · [常见问题](docs/FAQ.md)
+
+</div>
+
+<div align="center">
+
+![产品演示：客户来消息 → AI 准备三条回复 → 你点发送](docs/shots/demo.gif)
+
+<sub>30 秒看懂它做什么</sub>
 
 </div>
 
@@ -94,7 +102,7 @@ Know / Believe / Speak 三层九卡。**语言指纹从你真实发过的微信�
 </tr>
 </table>
 
-> 完整逐项说明见 **[功能说明](docs/FEATURES.md)**
+> 完整逐项说明见 **[功能说明](docs/FEATURES.md)** ｜ 真实场景见 **[使用场景](docs/USE-CASES.md)**
 
 ---
 
@@ -189,7 +197,8 @@ docs/              文档与截图
 
 ## ❓ 遇到问题
 
-- 先看 **[常见问题 FAQ](docs/FAQ.md)**
+- 先看 **[使用场景](docs/USE-CASES.md)** —— 看哪个像你的生意
+- 再看 **[常见问题 FAQ](docs/FAQ.md)**
 - 微信读不到 → 大概率是「辅助功能」权限
 - 私助没反应 → 看客户是否有未读、助手开关、时间窗
 - 其他问题请开 [Issue](https://github.com/zhangzhonghbo/fenghe-agent/issues)
