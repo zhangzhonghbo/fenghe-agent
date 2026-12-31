@@ -177,9 +177,28 @@ pub async fn complete(settings: &Settings, messages: &[LlmMessage], model_overri
                     "尚未配置模型 API Key。请在「设置 · 模型」中填写 BYOK 密钥，或切换到本地 Ollama。".into(),
                 ));
             }
-            openai_chat(&llm.byok_endpoint, &key, &model, messages, llm.temperature, None).await
+            let first = openai_chat(&llm.byok_endpoint, &key, &model, messages, llm.temperature, None).await;
+            match first {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    // 主模型失败（限流/不可用）→ 自动重试备用模型一次
+                    let fb = llm.byok_model_fallback.trim().to_string();
+                    if fb.is_empty() || model_override_used(&model, &fb) {
+                        return Err(e);
+                    }
+                    match openai_chat(&llm.byok_endpoint, &key, &fb, messages, llm.temperature, None).await {
+                        Ok(v) => Ok(v),
+                        Err(_) => Err(e),
+                    }
+                }
+            }
         }
     }
+}
+
+/// 备用模型与主模型相同（避免重复请求同一个）
+fn model_override_used(main: &str, fb: &str) -> bool {
+    main.trim().eq_ignore_ascii_case(fb.trim())
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -44,6 +44,9 @@ pub struct LlmSettings {
     pub byok_endpoint: String,
     pub byok_api_key: String,
     pub byok_model: String,
+    /// 备用模型：主模型报错（限流/不可用）时自动重试一次
+    #[serde(default)]
+    pub byok_model_fallback: String,
     pub ollama_endpoint: String,
     pub ollama_model: String,
     pub temperature: f32,
@@ -60,6 +63,7 @@ impl Default for LlmSettings {
             byok_endpoint: DEFAULT_BYOK_ENDPOINT.into(),
             byok_api_key: String::new(),
             byok_model: DEFAULT_BYOK_MODEL.into(),
+            byok_model_fallback: String::new(),
             ollama_endpoint: DEFAULT_OLLAMA_ENDPOINT.into(),
             ollama_model: DEFAULT_OLLAMA_MODEL.into(),
             temperature: 0.4,
