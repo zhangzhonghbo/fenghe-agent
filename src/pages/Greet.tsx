@@ -49,6 +49,8 @@ export default function Greet() {
   const [cfg, setCfg] = useState<Cfg>({ enabled: true, time: "09:00", intervalDays: 7, dailyMax: 3, weeklyMax: 3, policies: [] });
   const [busy, setBusy] = useState("");
   const [greets, setGreets] = useState<Record<string, { tone: string; text: string }[]>>({});
+  /** 人工改稿：key = 好友id#序号 */
+  const [edits, setEdits] = useState<Record<string, string>>({});
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState("");
   const [newName, setNewName] = useState("");
@@ -417,17 +419,25 @@ export default function Greet() {
                                 style={{ padding: "1px 7px", fontSize: 10, fontWeight: 700, background: "var(--accent-soft)", color: "var(--accent)" }}>
                                 {STYLE_LABEL[c.tone] ?? c.tone}
                               </span>
-                              <p style={{ flex: 1, fontSize: 12.5, lineHeight: 1.7, color: "var(--text)" }}>{c.text}</p>
+                              <textarea
+                                value={edits[`${f.id}#${i}`] ?? c.text}
+                                onChange={(e) => setEdits((m) => ({ ...m, [`${f.id}#${i}`]: e.target.value }))}
+                                rows={3}
+                                style={{
+                                  flex: 1, fontSize: 12.5, lineHeight: 1.7, color: "var(--text)",
+                                  background: "transparent", border: "none", outline: "none",
+                                  resize: "vertical", fontFamily: "inherit", padding: 0,
+                                }} />
                               <div className="flex flex-col gap-1 shrink-0">
                                 <button
-                                  onClick={() => sendGreet(f, c.text)}
+                                  onClick={() => sendGreet(f, edits[`${f.id}#${i}`] ?? c.text)}
                                   disabled={sendState[f.id] === "sending"}
                                   className="flex items-center gap-1 rounded"
                                   style={{ padding: "4px 11px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff", opacity: sendState[f.id] === "sending" ? 0.6 : 1 }}>
                                   {sendState[f.id] === "sending" ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
                                   发送
                                 </button>
-                                <button onClick={() => { navigator.clipboard.writeText(c.text); toast("ok", "已复制"); }}
+                                <button onClick={() => { navigator.clipboard.writeText(edits[`${f.id}#${i}`] ?? c.text); toast("ok", "已复制"); }}
                                   className="flex items-center justify-center gap-1 rounded"
                                   style={{ padding: "3px 8px", fontSize: 10, border: "1px solid var(--line)", color: "var(--muted)" }}>
                                   <Copy size={9} /> 复制
