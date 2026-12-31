@@ -55,9 +55,12 @@ jobs:
             ForEach-Object { Copy-Item $_.FullName "dist-win/fenghe-platform-${{ inputs.tag || github.ref_name }}-Windows-x64-portable.exe" }
           Get-ChildItem dist-win
 
+      - name: Clean nsis dir before lite build
+        shell: pwsh
+        run: Remove-Item -Recurse -Force src-tauri/target/release/bundle/nsis -ErrorAction SilentlyContinue
+
       - name: Build (lite edition)
         run: pnpm tauri build --config src-tauri/tauri.lite.conf.json --features lite --bundles nsis
-        continue-on-error: true
 
       - name: Collect lite build
         shell: pwsh

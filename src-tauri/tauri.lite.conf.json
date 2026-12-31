@@ -7,7 +7,7 @@
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:1420",
     "beforeDevCommand": "VITE_EDITION=lite pnpm dev",
-    "beforeBuildCommand": "VITE_EDITION=lite pnpm build"
+    "beforeBuildCommand": "cross-env VITE_EDITION=lite pnpm build"
   },
   "app": {
     "windows": [
