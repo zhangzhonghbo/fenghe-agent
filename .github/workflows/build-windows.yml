@@ -2,6 +2,11 @@ name: Build Windows packages
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布到哪个 Release（如 v3.2.0）'
+        required: true
+        default: 'v3.2.0'
   push:
     tags:
       - 'v*'
@@ -43,11 +48,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
           $exe = Get-ChildItem -Recurse -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
-          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-platform-${{ github.ref_name }}-Windows-x64-setup.exe" }
+          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-platform-${{ inputs.tag || github.ref_name }}-Windows-x64-setup.exe" }
           Get-ChildItem -Recurse -Path src-tauri/target/release -Filter *.exe |
             Where-Object { $_.DirectoryName -notmatch 'bundle' -and $_.Name -match 'fenghe' } |
             Select-Object -First 1 |
-            ForEach-Object { Copy-Item $_.FullName "dist-win/fenghe-platform-${{ github.ref_name }}-Windows-x64-portable.exe" }
+            ForEach-Object { Copy-Item $_.FullName "dist-win/fenghe-platform-${{ inputs.tag || github.ref_name }}-Windows-x64-portable.exe" }
           Get-ChildItem dist-win
 
       - name: Build (lite edition)
@@ -58,19 +63,19 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Recurse -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
-          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-wxcs-${{ github.ref_name }}-Windows-x64-setup.exe" -Force }
+          if ($exe) { Copy-Item $exe.FullName "dist-win/fenghe-wxcs-${{ inputs.tag || github.ref_name }}-Windows-x64-setup.exe" -Force }
           Get-ChildItem dist-win
 
       - name: Zip artifacts
         shell: pwsh
         run: |
-          Compress-Archive -Path dist-win/* -DestinationPath "fenghe-${{ github.ref_name }}-Windows-x64.zip" -Force
+          Compress-Archive -Path dist-win/* -DestinationPath "fenghe-${{ inputs.tag || github.ref_name }}-Windows-x64.zip" -Force
           Get-ChildItem *.zip
 
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: fenghe-*-Windows-x64.zip
           fail_on_unmatched_files: false
         env:
