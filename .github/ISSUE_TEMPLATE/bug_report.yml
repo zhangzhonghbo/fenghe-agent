@@ -1,0 +1,66 @@
+name: 🐛 问题反馈
+description: 遇到 bug 或异常行为
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先看 [常见问题](https://github.com/zhangzhonghbo/fenghe-agent/blob/main/docs/FAQ.md)。
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 在「设置 → 关于」里可以看到，或看 dmg/zip 文件名
+      placeholder: v3.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统
+      options: [macOS (Apple Silicon), macOS (Intel), Windows 10, Windows 11]
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: 出问题的模块
+      options:
+        - 微信 AI 私助
+        - 微信回复
+        - 通讯录
+        - 群运营 / 朋友圈
+        - 作战台 / 客户阶段
+        - 数字分身 / 知识库
+        - 风合手绘
+        - 风合剪辑
+        - 代码工作台
+        - 设置 / 模型接入
+        - 安装 / 启动
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 描述现象，最好附上截图或报错文字
+      placeholder: 点了「读并回」后提示「桥接失败」，没有生成回复
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开微信私助
+        2. 打开助手开关
+        3. 点立即跑一轮
+        4. 点某人的「读并回」
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: 应该展开对话并生成三条回复

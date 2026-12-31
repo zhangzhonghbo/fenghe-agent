@@ -1,0 +1,22 @@
+name: 💡 功能建议
+description: 想要一个新功能或改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的场景
+      description: 先描述场景和痛点，不要直接说方案
+      placeholder: 每天有 30 多个客户来问价，我一个人回不过来…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望它怎么做
+      placeholder: 希望能自动识别问价的客户，先给一个标准报价…
+  - type: input
+    id: module
+    attributes:
+      label: 属于哪个模块（可选）
+      placeholder: 微信 AI 私助
