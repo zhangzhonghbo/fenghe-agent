@@ -317,12 +317,31 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
                               <span style={{ fontSize: 10.5, color: "var(--faint)" }}>{o.why}</span>
                             </div>
                             <p style={{ fontSize: 11.5, color: "var(--muted)", marginBottom: 4 }}>「{o.quote}」</p>
-                            <div className="flex items-start gap-2">
-                              <p style={{ flex: 1, fontSize: 12.5, color: "var(--text)", lineHeight: 1.7 }}>{o.reply}</p>
-                              <button onClick={() => { navigator.clipboard.writeText(o.reply); toast("ok", "已复制"); }}
-                                className="flex items-center gap-1 rounded shrink-0"
+                            <textarea
+                              value={o.reply}
+                              onChange={(e) => setOpps((arr) => arr.map((x, j) => j === i ? { ...x, reply: e.target.value } : x))}
+                              rows={3}
+                              style={{
+                                width: "100%", fontSize: 12.5, color: "var(--text)", lineHeight: 1.7,
+                                background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 8,
+                                padding: "6px 9px", outline: "none", resize: "vertical", fontFamily: "inherit",
+                              }} />
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <span style={{ fontSize: 9, color: "var(--faint)" }}>可直接改再复制或发送</span>
+                              <button onClick={() => { navigator.clipboard.writeText(o.reply); toast("ok", "已复制（含你的修改）"); }}
+                                className="ml-auto flex items-center gap-1 rounded shrink-0"
                                 style={{ padding: "3px 9px", fontSize: 11, border: "1px solid var(--line)", color: "var(--muted)" }}>
                                 <Copy size={10} /> 复制
+                              </button>
+                              <button onClick={async () => {
+                                try {
+                                  const r = await api.wxSend(o.reply);
+                                  toast(r.ok ? "ok" : "error", r.ok ? `已发到「${r.chatTitle || "当前会话"}」` : "发送失败");
+                                } catch (e) { toast("error", e instanceof Error ? e.message : String(e)); }
+                              }}
+                                className="flex items-center gap-1 rounded shrink-0"
+                                style={{ padding: "3px 10px", fontSize: 11, fontWeight: 600, background: "var(--accent)", color: "#fff" }}>
+                                发到当前群
                               </button>
                             </div>
                           </div>
@@ -504,7 +523,23 @@ export default function GroupOps({ initialTab = "group" }: { initialTab?: "group
                         </button>
                       </div>
                     </div>
-                    <p style={{ fontSize: 12.5, lineHeight: 1.8, color: "var(--text)", whiteSpace: "pre-wrap" }}>{m.text}</p>
+                    <textarea
+                      value={m.text}
+                      onChange={(e) => setMoments((arr) => arr.map((x, j) => j === i ? { ...x, text: e.target.value } : x))}
+                      rows={4}
+                      style={{
+                        width: "100%", fontSize: 12.5, lineHeight: 1.8, color: "var(--text)",
+                        background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 8,
+                        padding: "8px 10px", outline: "none", resize: "vertical", fontFamily: "inherit",
+                      }} />
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span style={{ fontSize: 9, color: "var(--faint)" }}>可直接改，「半自动」和「发布」都用你改后的文案</span>
+                      <button onClick={() => { navigator.clipboard.writeText(m.text); toast("ok", "已复制"); }}
+                        className="ml-auto rounded"
+                        style={{ padding: "2px 9px", fontSize: 10, border: "1px solid var(--line)", color: "var(--muted)" }}>
+                        复制
+                      </button>
+                    </div>
 
                     {/* 配图 */}
                     <div className="mt-2">
