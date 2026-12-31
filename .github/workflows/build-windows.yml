@@ -14,8 +14,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -35,10 +33,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build (full platform)
-        env:
-          TAURI_CONFIG: ${{ format('{0}', '') }}
         run: pnpm tauri build --bundles nsis
-        continue-on-error: false
 
       - name: Collect full build
         shell: pwsh
