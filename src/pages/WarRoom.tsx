@@ -49,6 +49,10 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   const [onlyDue, setOnlyDue] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, { tone: string; text: string }[]>>({});
+  // 人工改稿：key = 会话+序号，值 = 改后的文字
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const editKey = (k: string, j: number) => `${k}#${j}`;
+  const textOf = (k: string, j: number, orig: string) => edits[editKey(k, j)] ?? orig;
   const [busy, setBusy] = useState("");
   const [sending, setSending] = useState<Record<string, "sending" | "ok" | "fail">>({});
   const [diagBusy, setDiagBusy] = useState(false);
@@ -238,21 +242,47 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
 
                 {ds && ds.length > 0 && st !== "ok" && (
                   <div className="px-3.5 pb-2.5 flex flex-col gap-1.5" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-                    {ds.map((c, i) => (
-                      <div key={i} className="flex items-start gap-2 rounded-lg px-2.5 py-2"
-                        style={{ background: "var(--surface-2)" }}>
-                        <span className="shrink-0 rounded" style={{ padding: "1px 6px", fontSize: 9.5, fontWeight: 700, background: "var(--accent-soft)", color: "var(--accent)" }}>
-                          {c.tone}
-                        </span>
-                        <p style={{ flex: 1, fontSize: 12, lineHeight: 1.65, color: "var(--text)" }}>{c.text}</p>
-                        <button onClick={() => sendOne(it, c.text)} disabled={st === "sending"}
-                          className="flex items-center gap-1 rounded shrink-0"
-                          style={{ padding: "3px 10px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
-                          {st === "sending" ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
-                          发送
-                        </button>
-                      </div>
-                    ))}
+                    {ds.map((c, i) => {
+                      const val = textOf(k, i, c.text);
+                      return (
+                        <div key={i} className="rounded-lg px-2.5 py-2" style={{ background: "var(--surface-2)" }}>
+                          <div className="flex items-start gap-2">
+                            <span className="shrink-0 rounded" style={{ padding: "1px 6px", fontSize: 9.5, fontWeight: 700, background: "var(--accent-soft)", color: "var(--accent)" }}>
+                              {c.tone}
+                            </span>
+                            <textarea
+                              value={val}
+                              onChange={(e) => setEdits((m) => ({ ...m, [editKey(k, i)]: e.target.value }))}
+                              rows={3}
+                              style={{
+                                flex: 1, fontSize: 12, lineHeight: 1.65, color: "var(--text)",
+                                background: "transparent", border: "none", outline: "none",
+                                resize: "vertical", fontFamily: "inherit", padding: 0,
+                              }} />
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <span style={{ fontSize: 9, color: "var(--faint)" }}>
+                              {edits[editKey(k, i)] !== undefined ? "已改" : "点文字可直接改"}
+                            </span>
+                            {edits[editKey(k, i)] !== undefined && (
+                              <button onClick={() => setEdits((m) => { const n = { ...m }; delete n[editKey(k, i)]; return n; })}
+                                style={{ fontSize: 9.5, color: "var(--faint)" }}>还原</button>
+                            )}
+                            <button onClick={() => navigator.clipboard.writeText(val)}
+                              className="rounded"
+                              style={{ marginLeft: "auto", padding: "1px 7px", fontSize: 9.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                              复制
+                            </button>
+                            <button onClick={() => sendOne(it, val)} disabled={st === "sending"}
+                              className="flex items-center gap-1 rounded shrink-0"
+                              style={{ padding: "3px 10px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
+                              {st === "sending" ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
+                              发送
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -423,16 +453,46 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                                     </div>
                                     {ds && ds.length > 0 && (
                                       <div className="mt-1.5 flex flex-col gap-1">
-                                        {ds.map((c, j) => (
-                                          <div key={j} className="flex items-start gap-1.5 rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
-                                            <p style={{ flex: 1, fontSize: 11.5, lineHeight: 1.65, color: "var(--text)" }}>{c.text}</p>
-                                            <button onClick={() => sendOne(it, c.text)} disabled={!!st}
-                                              className="shrink-0 rounded"
-                                              style={{ padding: "2px 8px", fontSize: 10, background: st === "ok" ? "var(--ok)" : "var(--accent)", color: "#fff" }}>
-                                              {st === "ok" ? "已发" : st === k ? "…" : "发"}
-                                            </button>
-                                          </div>
-                                        ))}
+                                        {ds.map((c, j) => {
+                                          const val = textOf(k, j, c.text);
+                                          const changed = edits[editKey(k, j)] !== undefined;
+                                          return (
+                                            <div key={j} className="rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
+                                              <textarea
+                                                value={val}
+                                                onChange={(e) => setEdits((m) => ({ ...m, [editKey(k, j)]: e.target.value }))}
+                                                rows={3}
+                                                style={{
+                                                  width: "100%", fontSize: 11.5, lineHeight: 1.65, color: "var(--text)",
+                                                  background: "transparent", border: "none", outline: "none",
+                                                  resize: "vertical", fontFamily: "inherit", padding: 0,
+                                                }} />
+                                              <div className="mt-1 flex items-center gap-1.5">
+                                                {changed ? (
+                                                  <span className="rounded" style={{ padding: "0 5px", fontSize: 9, background: "var(--accent-soft)", color: "var(--accent)" }}>
+                                                    已改
+                                                  </span>
+                                                ) : (
+                                                  <span style={{ fontSize: 9, color: "var(--faint)" }}>点文字可直接改</span>
+                                                )}
+                                                {changed && (
+                                                  <button onClick={() => setEdits((m) => { const n = { ...m }; delete n[editKey(k, j)]; return n; })}
+                                                    style={{ fontSize: 9.5, color: "var(--faint)" }}>还原</button>
+                                                )}
+                                                <button onClick={() => navigator.clipboard.writeText(val)}
+                                                  className="rounded"
+                                                  style={{ marginLeft: "auto", padding: "1px 7px", fontSize: 9.5, border: "1px solid var(--line)", color: "var(--text-dim)" }}>
+                                                  复制
+                                                </button>
+                                                <button onClick={() => sendOne(it, val)} disabled={!!st}
+                                                  className="shrink-0 rounded"
+                                                  style={{ padding: "2px 8px", fontSize: 10, background: st === "ok" ? "var(--ok)" : "var(--accent)", color: "#fff" }}>
+                                                  {st === "ok" ? "已发" : st === k ? "…" : "发"}
+                                                </button>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
                                       </div>
                                     )}
                                   </div>
