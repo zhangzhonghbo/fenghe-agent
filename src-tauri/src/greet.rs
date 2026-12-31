@@ -551,6 +551,24 @@ pub async fn greet_send(
         }));
     }
 
+    // 0) 先看当前打开的是不是就是他（用户自己点开过，就不用再切换）
+    {
+        let a0 = lock.0.clone();
+        let cur0 = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+            crate::wechat::run_bridge_public(&a0, &["current".into()], 12)
+        }).await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+        let t0 = cur0.as_ref().ok()
+            .and_then(|v| v.get("chatTitle").and_then(|x| x.as_str()).map(String::from))
+            .unwrap_or_default();
+        let same0 = !t0.is_empty() && (
+            t0 == name || t0.contains(name.trim()) || name.contains(t0.trim())
+            || (!honorific.is_empty() && t0.contains(&honorific))
+        );
+        if same0 {
+            return greet_do_send(app, lock, history, name, honorific, t).await;
+        }
+    }
+
     // 1) 先尝试在会话列表里打开他
     let a = lock.0.clone();
     let name_for_select = name.clone();
@@ -596,11 +614,11 @@ pub async fn greet_send(
             "needOpen": true,
             "honorific": honorific,
             "currentChat": cur_title,
-            "message": format!("没能切换到「{}」（当前是「{}」）。请在微信手动打开，再点发送。", name, cur_title),
+            "message": format!("请在微信里点开「{}」，打开后会自动发送（不用再点按钮）。", name),
         }));
     }
 
-    // 3) 发送
+    // 3) 发送（复用统一发送逻辑）
     let a3 = lock.0.clone();
     let t2 = t.clone();
     let sent = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
@@ -1317,4 +1335,48 @@ pub fn friend_set_stage(
     }
     save(&d)?;
     Ok(serde_json::json!({ "ok": true }))
+}
+
+
+/// 统一的发送+记账（前提：微信当前打开的已经是这个人）
+async fn greet_do_send(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, crate::wechat::WxLock>,
+    history: tauri::State<'_, crate::wechat::HistoryStore>,
+    name: String,
+    honorific: String,
+    text: String,
+) -> AppResult<Value> {
+    use tauri::Manager;
+    let a3 = lock.0.clone();
+    let t2 = text.clone();
+    let sent = tauri::async_runtime::spawn_blocking(move || -> AppResult<Value> {
+        let stamp = chrono::Local::now().timestamp_micros();
+        let p = std::env::temp_dir().join(format!("greetsend_{stamp}.txt"));
+        std::fs::write(&p, &t2).map_err(|e| AppError::Message(format!("写临时文件: {e}")))?;
+        let r = crate::wechat::run_bridge_public(&a3, &["send".into(), p.to_string_lossy().to_string()], 25);
+        let _ = std::fs::remove_file(&p);
+        r
+    }).await.map_err(|e| AppError::Message(format!("任务失败: {e}")))?;
+
+    let ok = sent.as_ref().map(|v| v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false)).unwrap_or(false);
+    if !ok {
+        let msg = sent.as_ref().ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from))
+            .unwrap_or_else(|| "发送失败".into());
+        return Ok(serde_json::json!({ "ok": false, "honorific": honorific, "message": msg }));
+    }
+
+    // 记账：更新最后问候时间 + 写发送历史
+    {
+        let st = app.state::<GreetStore>();
+        let mut d = st.0.lock().unwrap();
+        if let Some(f) = d.friends.iter_mut().find(|x| x.name == name) {
+            f.last_greet_at = chrono::Local::now().to_rfc3339();
+        }
+        let _ = save(&d);
+    }
+    // 发送历史由 bridge send 内部统一记录，这里不再重复写
+    let _ = &history;
+    Ok(serde_json::json!({ "ok": true, "honorific": honorific, "message": format!("已发给「{}」", honorific) }))
 }

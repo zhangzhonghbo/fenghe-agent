@@ -54,7 +54,7 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
   const editKey = (k: string, j: number) => `${k}#${j}`;
   const textOf = (k: string, j: number, orig: string) => edits[editKey(k, j)] ?? orig;
   const [busy, setBusy] = useState("");
-  const [sending, setSending] = useState<Record<string, "sending" | "ok" | "fail">>({});
+  const [sending, setSending] = useState<Record<string, "sending" | "ok" | "fail" | "wait">>({});
   const [diagBusy, setDiagBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -132,9 +132,27 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
 
   async function sendOne(it: Item, text: string) {
     const k = keyOf(it);
-    setSending((m) => ({ ...m, [k]: "sending" }));
+    setSending((m) => ({ ...m, [k]: "wait" }));
     try {
-      const r = await api.greetSend(it.friendId, text);
+      let r = await api.greetSend(it.friendId, text);
+
+      // 需要用户先在微信打开对方：进入等待，打开后自动发送（最多 40 秒）
+      if (!r.ok && (r as unknown as { needOpen?: boolean }).needOpen) {
+        const who = it.honorific || it.name;
+        toast("info", `请在微信里点开「${who}」，打开后自动发送（不用再点按钮）`);
+        for (let i = 0; i < 40; i++) {
+          await new Promise((res) => setTimeout(res, 1000));
+          try {
+            const cur = await api.wxCurrent();
+            const title = (cur as unknown as { chatTitle?: string }).chatTitle ?? "";
+            if (title && (title.includes(who) || who.includes(title))) {
+              r = await api.greetSend(it.friendId, text);
+              break;
+            }
+          } catch { /* 微信没开会话，继续等 */ }
+        }
+      }
+
       if (r.ok) {
         setSending((m) => ({ ...m, [k]: "ok" }));
         toast("ok", r.message || "已发送");
@@ -276,8 +294,8 @@ export default function WarRoom({ only }: { only?: "follow" | "convert" } = {}) 
                             <button onClick={() => sendOne(it, val)} disabled={st === "sending"}
                               className="flex items-center gap-1 rounded shrink-0"
                               style={{ padding: "3px 10px", fontSize: 11, fontWeight: 600, background: "var(--ok)", color: "#fff" }}>
-                              {st === "sending" ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
-                              发送
+                              {(st === "sending" || st === "wait") ? <Loader2 size={10} className="animate-spin" /> : <Send size={10} />}
+                              {st === "wait" ? "等他打开…" : "发送"}
                             </button>
                           </div>
                         </div>
