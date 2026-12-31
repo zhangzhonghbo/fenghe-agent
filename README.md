@@ -1,111 +1,209 @@
+<div align="center">
+
 # 风合 · 微信生态经营系统
 
-> 用一个窗口，管完微信里的获客、培育、转化、复购。
-> 本地优先（local-first）：通讯录、知识库、发送记录全部留在你自己的机器上，模型用你自己的 Key。
+**用一个窗口，管完微信里的获客 · 培育 · 转化 · 复购**
+
+本地优先 · 数据不出本机 · 自带 AI 员工
+
+[![Release](https://img.shields.io/github/v/release/zhangzhonghbo/fenghe-agent?color=B87A2E&label=最新版本)](https://github.com/zhangzhonghbo/fenghe-agent/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-5C6B3A)](https://github.com/zhangzhonghbo/fenghe-agent/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/zhangzhonghbo/fenghe-agent/total?color=A84B35)](https://github.com/zhangzhonghbo/fenghe-agent/releases)
+[![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-8B8B8B)](LICENSE)
+
+[下载安装](#-下载安装) · [功能说明](docs/FEATURES.md) · [安装教程](docs/INSTALL.md) · [常见问题](docs/FAQ.md)
+
+</div>
 
 ---
 
-## 两个版本
+## 它解决什么问题
 
-| | 风合智能体平台 | 风合微信经营智能体 |
-|---|---|---|
-| 定位 | 全功能工作台 | 微信经营精简版 |
-| 模块 | 19 个（含办公/开发/技能库/内容工厂）| 11 个（只留经营相关）|
-| 适合 | 自己用、深度定制 | 客户用、拿出去卖 |
-| 安装包 | `风合智能体平台_*.dmg` | `风合微信经营智能体_*.dmg` |
+微信里的生意，卡在三个地方：
 
-两个版本共用同一份后端与数据目录，**在主平台填的数字分身，精简版里直接能用**。
+| 痛点 | 现实 |
+|---|---|
+| **回不过来** | 客户问一句话，你要切窗口、想措辞、还要记住上次聊到哪 |
+| **记不住** | 3000 个好友，谁是意向、谁该跟、谁该放，全在脑子里 |
+| **写不出** | 想发个朋友圈、做个短视频，文案和剪辑要折腾半天 |
+
+这套系统把这三件事交给 AI 员工：**它读微信、它起草、它提醒你下一步**——但**每一条发出去的话，都由你点头**。
 
 ---
 
-## 核心能力
+## 核心功能
 
-### 微信 AI 私助
-盯着客户来消息，用你的口吻准备回复，顺势约电话。
-**零鼠标设计**：只读界面、只写输入框，绝不点击、绝不滚动、绝不抢你的鼠标。
+<table>
+<tr>
+<td width="50%" valign="top">
 
-### 三线六岗
-获客猎人 / 闲聊跟进 / 群主助理 / 朋友圈策划 / 客户阶段诊断 / 转化推进 —— 六个岗位各有独立的作战台。
+### 🤖 微信 AI 私助
+客户来消息，用你的口吻准备好三条回复，顺势约电话。
 
-### 数字分身
-三层九卡：Know（身份/服务/价格/案例/FAQ）、Believe（判断标准/反常识/拒绝清单）、Speak（语言指纹）。
-语言指纹从你真实发过的微信消息里自动学习，不是让你手写。
+**零鼠标设计**：只读界面、只写输入框——不点击、不滚动、不抢你的鼠标。
 
-### 群运营
+</td>
+<td width="50%" valign="top">
+
+### 🎯 三线六岗
+获客猎人 / 闲聊跟进 / 群主助理 / 朋友圈策划 / 客户阶段诊断 / 转化推进。六个岗位，各有独立的作战台。
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧠 数字分身
+Know / Believe / Speak 三层九卡。**语言指纹从你真实发过的微信消息里自动学习**，不是让你手写。
+
+</td>
+<td valign="top">
+
+### 📣 群运营
 群分析找接话机会 + 群成员读取 + 朋友圈排期、配图、定时自动发布。
 
-### 风合手绘
-把口播稿做成手绘动画故事片，297 种画风、30 套配色，分镜 → 画面 → 配音 → 渲染全流程本地完成。
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-### 风合剪辑
-一句话指挥 ffmpeg：转竖版、剪头尾、压缩、加字幕（6 种样式）、多段拼接、片头片尾。
+### ✍️ 风合手绘
+口播稿 → 手绘动画故事片。297 种画风、30 套配色，分镜到渲染全流程本地完成。
 
-### 代码工作台
-项目文件树 + 编辑器 + 实时预览（本地静态服务器）+ 运行输出 + AI 改代码。
+</td>
+<td valign="top">
+
+### ✂️ 风合剪辑
+一句话指挥剪片：转竖版、剪头尾、加字幕（6 种样式）、多段拼接、片头片尾。
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 💻 代码工作台
+文件树 + 编辑器 + 实时预览 + 运行输出 + AI 改代码。
+
+</td>
+<td valign="top">
+
+### 📇 通讯录 + 作战台
+批量提取联系人、AI 按关系分类、按阶段告诉你今天该跟谁。
+
+</td>
+</tr>
+</table>
+
+> 完整逐项说明见 **[功能说明](docs/FEATURES.md)**
 
 ---
 
-## 下载安装
+## 📸 界面
 
-最新安装包见 [Releases](https://github.com/zhangzhonghbo/fenghe-agent/releases/latest)：
+<div align="center">
 
-- `fenghe-platform_*.dmg` — 全功能版
-- `fenghe-wxcs_*.dmg` — 微信经营精简版
-
-## 安装
-
-1. 下载对应 `.dmg`，拖进「应用程序」
-2. 首次打开：系统设置 → 隐私与安全性 → **辅助功能** → 勾选 `WxBridge`（微信读取需要）
-3. 打开软件 → 设置 → 填自己的模型 API Key
-4. 通讯录 → 提取全部联系人 → AI 分类
-5. 数字分身 → 填 9 张卡
-
-> 详细的「为什么这样设计」「各模块怎么用」写在软件内的 **使用说明** 页。
-
----
-
-## 安全边界
-
-| 做 | 不做 |
+| 工作台 | 智能对话 |
 |---|---|
-| 读微信界面、生成回复、**人点一下才发送** | 批量群发 |
-| 生成开场白，你自己去加好友 | 自动加好友 |
-| 人工确认后发朋友圈（每天最多一条）| 定时无人值守轰炸 |
-| 数据全在本机 | 上传到任何服务器 |
+| ![工作台](docs/shots/live/04-最终版主界面.png) | ![对话](docs/shots/live/02-智能对话.png) |
+
+| 连接状态 | 登录 |
+|---|---|
+| ![连接](docs/shots/live/03-连接状态.png) | ![登录](docs/shots/live/01-登录页.png) |
+
+</div>
+
+---
+
+## 📥 下载安装
+
+前往 **[Releases](https://github.com/zhangzhonghbo/fenghe-agent/releases/latest)** 下载：
+
+| 平台 | 文件 | 说明 |
+|---|---|---|
+| **macOS** | `fenghe-platform_v*.dmg` | 全功能版（19 个模块）|
+| **macOS** | `fenghe-wxcs_v*.dmg` | 微信经营精简版（11 个模块）|
+| **Windows** | `fenghe-v*-Windows-x64.zip` | 含免安装版 + 两个安装包 |
+
+**安装三步**：
+
+```
+① 下载 → 拖进「应用程序」（Windows 直接解压运行）
+② 首次打开：右键 → 打开（未做 Apple 公证签名）
+③ 系统设置 → 隐私与安全性 → 辅助功能 → 勾选 WxBridge
+```
+
+详细步骤（含首次配置 5 步）见 **[安装教程](docs/INSTALL.md)**
+
+---
+
+## 🏗 技术栈
+
+```
+桌面框架    Tauri 2 + Rust
+前端        React 19 + TypeScript + Vite
+微信读取    macOS Accessibility API（WxBridge，Swift）
+音视频      ffmpeg + Remotion
+模型接入    BYOK（任意 OpenAI 兼容接口）
+构建        GitHub Actions（macOS + Windows 双端）
+```
+
+---
+
+## 📁 仓库结构
+
+```
+src/               前端
+  App.tsx          全功能版入口
+  AppLite.tsx      精简版入口
+  pages/           各功能页面
+src-tauri/src/     Rust 后端
+  wechat.rs        微信桥接调用
+  wxassist.rs      微信 AI 私助
+  greet.rs         通讯录与客户阶段
+  kb.rs            数字分身知识库
+  group.rs         群运营
+  clip.rs          视频剪辑
+  handdrawn.rs     手绘视频
+  devserver.rs     开发预览
+docs/              文档与截图
+.github/workflows/ 双端构建流水线
+```
+
+---
+
+## 🔒 安全边界
+
+这套系统的设计前提是：**AI 可以读、可以写草稿，但不能替你做决定。**
+
+| ✅ 做 | ❌ 不做 |
+|---|---|
+| 读微信界面、读通讯录、读群消息 | 批量群发 |
+| 生成回复草稿，**人点一下才发送** | 自动加好友 |
+| 生成开场白，你自己去加 | 无人值守轰炸 |
+| 人工确认后发朋友圈（每天最多一条）| 绕过微信风控 |
+| 数据全在本机 | 上传任何服务器 |
 
 **任何改变外部世界的动作，都要经过人点一下。**
 
 ---
 
-## 技术栈
+## ❓ 遇到问题
 
-- 桌面：Tauri 2 + Rust
-- 前端：React + TypeScript + Vite
-- 微信读取：macOS Accessibility API（`WxBridge`，Swift）
-- 模型：BYOK（OpenAI 兼容接口）
-
-## 本地构建
-
-```bash
-pnpm install
-
-# 全功能版
-pnpm tauri build
-
-# 精简版（微信经营智能体）
-pnpm tauri build --config src-tauri/tauri.lite.conf.json --features lite
-```
-
-## 目录
-
-```
-src/               前端（App.tsx 全功能 / AppLite.tsx 精简）
-src-tauri/src/     Rust 后端（wechat / wxassist / greet / kb / group / clip …）
-docs/              文档与截图
-```
+- 先看 **[常见问题 FAQ](docs/FAQ.md)**
+- 微信读不到 → 大概率是「辅助功能」权限
+- 私助没反应 → 看客户是否有未读、助手开关、时间窗
+- 其他问题请开 [Issue](https://github.com/zhangzhonghbo/fenghe-agent/issues)
 
 ---
 
-## License
+## 📄 许可
 
-私有项目，未授权请勿分发。
+本项目为**闭源授权软件**，保留所有权利。可自由下载安装使用，但未经许可不得复制、修改、二次分发或商用。详见 [LICENSE](LICENSE)。
+
+商业授权 / 定制开发 / 代理合作请联系作者。
+
+---
+
+<div align="center">
+<sub>风合 · 让每个老板都有一支 AI 团队</sub>
+</div>
