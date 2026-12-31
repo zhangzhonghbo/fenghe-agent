@@ -28,6 +28,8 @@ export default function ReplyAssist() {
   const [draft, setDraft] = useState<ReplyDraft | null>(null);
   const [history, setHistory] = useState<ReplyDraft[]>([]);
   const [copied, setCopied] = useState<string>("");
+  /** 人工改稿：key -> 改后的文字 */
+  const [edits, setEdits] = useState<Record<string, string>>({});
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -184,14 +186,20 @@ export default function ReplyAssist() {
                     </span>
                     <span className="text-xs text-[#6e7681]">{style.desc}</span>
                     <button
-                      onClick={() => copyText(c.text, key)}
+                      onClick={() => copyText(edits[key] ?? c.text, key)}
                       className="ml-auto flex items-center gap-1 rounded-lg border border-[#30363d] px-2.5 py-1 text-xs text-[#8b949e] hover:border-[#3fb950] hover:text-[#3fb950]"
                     >
                       <Copy className="h-3.5 w-3.5" />
                       {copied === key ? "已复制" : "复制"}
                     </button>
                   </div>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#e6edf3]">{c.text}</p>
+                  <textarea
+                    value={edits[key] ?? c.text}
+                    onChange={(e) => setEdits((m) => ({ ...m, [key]: e.target.value }))}
+                    rows={3}
+                    className="w-full rounded-lg border border-[#30363d] bg-[#0d1117] px-2.5 py-2 text-sm leading-relaxed text-[#e6edf3] outline-none focus:border-[#3fb950]"
+                    style={{ resize: "vertical", fontFamily: "inherit" }}
+                  />
                 </div>
               );
             })}
